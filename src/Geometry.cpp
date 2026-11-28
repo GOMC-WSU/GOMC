@@ -33,10 +33,43 @@ Nonbond::~Nonbond() {
 
 void Nonbond::Init(const mol_setup::MolKind &molData) {
   unsigned int numAtoms = molData.atoms.size();
+  count = 0;
+  part1 = nullptr;
+  part2 = nullptr;
+
   // no nonbonded atoms
   if (numAtoms < 5) {
     return;
   }
+
+  if (numAtoms > 100) {
+    // Large molecule: also build the set of bonded pairs for the cell-list
+    // path in MolNonbond. The pair list below is still built for all
+    // molecules because the CBMC moves read it.
+    auto addPair = [&](uint a, uint b) {
+      if (a > b) std::swap(a, b);
+      bondedPairs.insert((uint64_t)a << 32 | b);
+    };
+
+    for (const auto &bond : molData.bonds) {
+      addPair(bond.a0, bond.a1);
+    }
+    for (const auto &ang : molData.angles) {
+      addPair(ang.a0, ang.a1);
+      addPair(ang.a1, ang.a2);
+      addPair(ang.a0, ang.a2);
+    }
+    for (const auto &dih : molData.dihedrals) {
+      addPair(dih.a0, dih.a1);
+      addPair(dih.a1, dih.a2);
+      addPair(dih.a2, dih.a3);
+      addPair(dih.a0, dih.a2);
+      addPair(dih.a1, dih.a3);
+      addPair(dih.a0, dih.a3);
+    }
+  }
+
+  // Pre-computed list of nonbonded pairs (original code), built for all sizes
   std::vector<unsigned int> part1Vec;
   std::vector<unsigned int> part2Vec;
   // because vector<bool> is weird
