@@ -143,7 +143,6 @@ void Atoms::Clear() {
   box.clear();
   resNames.clear();
   count = 0;
-
   for (uint b = 0; b < BOX_TOTAL; b++) {
     numAtomsInBox[b] = 0;
   }

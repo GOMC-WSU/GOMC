@@ -949,9 +949,9 @@ int ReadPSFSection(FILE *psf, char *input, const char *psfFilename,
   for (int pass = 0; pass < 2 && remaining > 0; ++pass) {
     if (pass == 1)
       fseek(psf, 0, SEEK_SET);
-    while (remaining > 0 && fgets(input, 511, psf) != NULL) {
+    while (remaining > 0 && fgets(input, 511, psf) != nullptr) {
       for (size_t s = 0; s < nSections; ++s) {
-        if (!sections[s].done && strstr(input, sections[s].header) != NULL) {
+        if (!sections[s].done && strstr(input, sections[s].header) != nullptr) {
           if (sections[s].read(psf, kindMap, firstAtom, atoi(input)) ==
               errors::READ_ERROR) {
             fclose(psf);
