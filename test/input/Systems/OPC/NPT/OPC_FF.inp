@@ -50,15 +50,8 @@ NONBONDED
 ! V(Lennard-Jones) = 4 * Epsilon,i,j[(Sigma,i,j/ri,j)**12 - (Sigma,i,j/ri,j)**6]
 ! 
 ! type_1   ignored         epsilon         Rmin/2          ignored         epsilon,1-4     Rmin/2,1-4      ! extended_type_1      extended_type_2     
-OW0        0.0             -0.0   1.7771660995    0.0             -0.0            1.7771660995    ! TIP4_OW              TIP4_OW             
+OW0        0.0             -0.2128011472   1.7771660995    0.0             -0.0            1.7771660995    ! TIP4_OW              TIP4_OW             
 HW0        0.0             -0.0            0.0             0.0             -0.0            0.0             ! TIP4_HW              TIP4_HW             
 LP0        0.0             -0.0            0.0             0.0             -0.0            0.0             ! TIP4__LP             TIP4__LP            
 
-NBTABLE
-OW0 OW0 OO
-OW0 HW0 OH
-HW0 HW0 HH
-OW0 LP0  OW0LP0
-HW0 LP0  HW0LP0
-LP0 LP0  LP0LP0
 END

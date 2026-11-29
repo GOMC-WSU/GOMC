@@ -2,9 +2,12 @@
 #include "Coordinates.h"
 #include "Ewald.h"
 #include "Molecules.h"
+#include "MoveConst.h"
+#include "MoveSettings.h"
 #include "Simulation.h"
 #include "cbmc/TrialMol.h"
 #include "gtest/gtest.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <iomanip>
@@ -204,10 +207,12 @@ protected:
     fprintf(f, "Temperature 300.0\n");
     fprintf(f, "ParaTypeCHARMM True\n");
     fprintf(f, "Parameters ./OPC_FF.inp\n");
-    fprintf(f, "DisFreq 0.49\n");
-    fprintf(f, "RotFreq 0.49\n");
-    fprintf(f, "VolFreq 0.02\n");
-                fprintf(f, "CellBasisVector1 0 25.0 0.0 0.0\n");
+    // NVT has no volume move, so its frequency is not part of the sum that
+    // ConfigSetup requires to be 1; the volume tests below scale the box by
+    // hand and do not need it.
+    fprintf(f, "DisFreq 0.50\n");
+    fprintf(f, "RotFreq 0.50\n");
+    fprintf(f, "CellBasisVector1 0 25.0 0.0 0.0\n");
     fprintf(f, "CellBasisVector2 0 0.0 25.0 0.0\n");
     fprintf(f, "CellBasisVector3 0 0.0 0.0 25.0\n");
 #endif
@@ -389,8 +394,10 @@ TEST_F(EwaldMovesTest, RotationMoveConsistency) {
 }
 
 TEST_F(EwaldMovesTest, VolumeMoveConsistency) {
-#if ENSEMBLE == GCMC
-  GTEST_SKIP() << "GCMC does not perform volume moves";
+#if ENSEMBLE == GCMC || ENSEMBLE == NVT
+  // Neither ensemble has a volume move. NVT also sizes its k-vector arrays
+  // for the fixed box, so growing the box aborts with "Kmax exceeded".
+  GTEST_SKIP() << "No volume moves in this ensemble";
 #endif
   Simulation sim("in.conf");
   Ewald *ewald = dynamic_cast<Ewald *>(sim.GetEwald());
@@ -615,8 +622,10 @@ TEST_F(EwaldMovesTest, SwapMoveConsistency) {
 }
 
 TEST_F(EwaldMovesTest, CombinedVolumeAndDisplacementMoveConsistency) {
-#if ENSEMBLE == GCMC
-  GTEST_SKIP() << "GCMC does not perform volume moves";
+#if ENSEMBLE == GCMC || ENSEMBLE == NVT
+  // Neither ensemble has a volume move. NVT also sizes its k-vector arrays
+  // for the fixed box, so growing the box aborts with "Kmax exceeded".
+  GTEST_SKIP() << "No volume moves in this ensemble";
 #endif
   Simulation sim("in.conf");
   Ewald *ewald = dynamic_cast<Ewald *>(sim.GetEwald());
@@ -702,8 +711,10 @@ TEST_F(EwaldMovesTest, CombinedVolumeAndDisplacementMoveConsistency) {
 // VolumeTransfer). After each probe the Ewald state is restored via backupMolCache.
 // ---------------------------------------------------------------------------
 TEST_F(EwaldMovesTest, ReciprocalEnergyVsVolume) {
-#if ENSEMBLE == GCMC
-  GTEST_SKIP() << "GCMC does not perform volume moves";
+#if ENSEMBLE == GCMC || ENSEMBLE == NVT
+  // Neither ensemble has a volume move. NVT also sizes its k-vector arrays
+  // for the fixed box, so growing the box aborts with "Kmax exceeded".
+  GTEST_SKIP() << "No volume moves in this ensemble";
 #endif
   Simulation sim("in.conf");
   Ewald *ewald = dynamic_cast<Ewald *>(sim.GetEwald());
@@ -797,8 +808,10 @@ TEST_F(EwaldMovesTest, ReciprocalEnergyVsVolume) {
 // wrong Green function values.
 // ---------------------------------------------------------------------------
 TEST_F(EwaldMovesTest, RejectedVolumeDoesNotCorruptPerMoveEnergy) {
-#if ENSEMBLE == GCMC
-  GTEST_SKIP() << "GCMC does not perform volume moves";
+#if ENSEMBLE == GCMC || ENSEMBLE == NVT
+  // Neither ensemble has a volume move. NVT also sizes its k-vector arrays
+  // for the fixed box, so growing the box aborts with "Kmax exceeded".
+  GTEST_SKIP() << "No volume moves in this ensemble";
 #endif
   Simulation sim("in.conf");
   Ewald *ewald = dynamic_cast<Ewald *>(sim.GetEwald());
@@ -903,8 +916,10 @@ TEST_F(EwaldMovesTest, RejectedVolumeDoesNotCorruptPerMoveEnergy) {
 // where internal state accumulates corruption across multiple rejections.
 // ---------------------------------------------------------------------------
 TEST_F(EwaldMovesTest, MultipleRejectedVolumesDoNotCorruptEnergy) {
-#if ENSEMBLE == GCMC
-  GTEST_SKIP() << "GCMC does not perform volume moves";
+#if ENSEMBLE == GCMC || ENSEMBLE == NVT
+  // Neither ensemble has a volume move. NVT also sizes its k-vector arrays
+  // for the fixed box, so growing the box aborts with "Kmax exceeded".
+  GTEST_SKIP() << "No volume moves in this ensemble";
 #endif
   Simulation sim("in.conf");
   Ewald *ewald = dynamic_cast<Ewald *>(sim.GetEwald());
@@ -1010,8 +1025,10 @@ TEST_F(EwaldMovesTest, RejectedDisplacementConsistency) {
 }
 
 TEST_F(EwaldMovesTest, SmallVolumeMoveConsistency) {
-#if ENSEMBLE == GCMC
-  GTEST_SKIP() << "GCMC does not perform volume moves";
+#if ENSEMBLE == GCMC || ENSEMBLE == NVT
+  // Neither ensemble has a volume move. NVT also sizes its k-vector arrays
+  // for the fixed box, so growing the box aborts with "Kmax exceeded".
+  GTEST_SKIP() << "No volume moves in this ensemble";
 #endif
   Simulation sim("in.conf");
   Ewald *ewald = dynamic_cast<Ewald *>(sim.GetEwald());
@@ -1075,8 +1092,10 @@ TEST_F(EwaldMovesTest, SmallVolumeMoveConsistency) {
 }
 
 TEST_F(EwaldMovesTest, DynamicGridResizingRejectionConsistency) {
-#if ENSEMBLE == GCMC
-  GTEST_SKIP() << "GCMC does not perform volume moves";
+#if ENSEMBLE == GCMC || ENSEMBLE == NVT
+  // Neither ensemble has a volume move. NVT also sizes its k-vector arrays
+  // for the fixed box, so growing the box aborts with "Kmax exceeded".
+  GTEST_SKIP() << "No volume moves in this ensemble";
 #endif
   uint box = 0;
   Simulation sim("in.conf");
@@ -1144,8 +1163,10 @@ TEST_F(EwaldMovesTest, DynamicGridResizingRejectionConsistency) {
 }
 
 TEST_F(EwaldMovesTest, ConstantGridResizingRejectionConsistency) {
-#if ENSEMBLE == GCMC
-  GTEST_SKIP() << "GCMC does not perform volume moves";
+#if ENSEMBLE == GCMC || ENSEMBLE == NVT
+  // Neither ensemble has a volume move. NVT also sizes its k-vector arrays
+  // for the fixed box, so growing the box aborts with "Kmax exceeded".
+  GTEST_SKIP() << "No volume moves in this ensemble";
 #endif
   uint box = 0;
   Simulation sim("in.conf");
@@ -1331,83 +1352,32 @@ TEST_F(EwaldMovesTest, MultiParticleMoveConsistency) {
 }
 #endif
 
-#if 0 // ENSEMBLE == GEMC (MEMC tests disabled for now)
+#if ENSEMBLE == GEMC
+//
+// MEMC consistency.
+//
+// Runs real MEMC-2 and MEMC-3 moves -- inter-box (MoleculeExchange2/3) and
+// intra-box (IntraMoleculeExchange2/3) -- through Simulation::RunSimulation,
+// then checks that the energies GOMC tracked incrementally match a full
+// recomputation. That exercises Ewald::MolExchangeReciprocal on both of its
+// paths: first_call (reference sumRref) for the inter-box moves and the
+// second call of an intra-box move (reference sumRnew from the first), plus
+// the accept/reject bookkeeping around them.
+//
+// System: united-atom ethanol GEMC, test/input/Systems/MEMC/C2OH_ETB. The
+// last third of the molecules in each box are named ETB, so there are two
+// charged kinds with identical parameters and the exchanges are accepted
+// often enough to test the accept path.
+//
 class EwaldMEMCTest : public ::testing::Test {
 protected:
   void SetUp() override {
-    if (system("mkdir -p /tmp/gomc_pme_memc")) {
-    }
-    if (system("cp ../test/input/Systems/MEMC/GEMC/* /tmp/gomc_pme_memc/")) {
-    }
-
-    FILE *f = fopen("/tmp/gomc_pme_memc/in.conf", "w");
-    fprintf(f, "Restart False\n");
-    fprintf(f, "Checkpoint False\n");
-    fprintf(f, "ExpertMode False\n");
-    fprintf(f, "PRNG INTSEED\n");
-    fprintf(f, "Random_Seed 12345\n");
-    fprintf(f, "ParaTypeMIE True\n");
-    fprintf(f, "Parameters ./TraPPE_FF.inp\n");
-    fprintf(f, "Coordinates 0 ./DME-WAT_equil_BOX_0_restart.pdb\n");
-    fprintf(f, "Coordinates 1 ./DME-WAT_equil_BOX_1_restart.pdb\n");
-    fprintf(f, "Structure 0 ./DME-WAT_equil_BOX_0_restart.psf\n");
-    fprintf(f, "Structure 1 ./DME-WAT_equil_BOX_1_restart.psf\n");
-    fprintf(f, "Temperature 373.26\n");
-    fprintf(f, "Potential VDW\n");
-    fprintf(f, "LRC True\n");
-    fprintf(f, "IPC False\n");
-    fprintf(f, "Rcut 10.0\n");
-    fprintf(f, "RcutLow 1.1\n");
-    fprintf(f, "Exclude 1-4\n");
-    fprintf(f, "VDWGeometricSigma False\n");
-    fprintf(f, "Ewald True\n");
-    fprintf(f, "CachedFourier False\n");
-    fprintf(f, "ElectroStatic True\n");
-    fprintf(f, "Tolerance 0.0001\n");
-    fprintf(f, "1-4scaling 0.0\n");
-    fprintf(f, "PressureCalc False 1000\n");
-    fprintf(f, "RunSteps 2\n");
-    fprintf(f, "EqSteps 1\n");
-    fprintf(f, "AdjSteps 1\n");
-    fprintf(f, "DisFreq 0.37\n");
-    fprintf(f, "RotFreq 0.37\n");
-    fprintf(f, "SwapFreq 0.1\n");
-    fprintf(f, "RegrowthFreq 0.05\n");
-    fprintf(f, "VolFreq 0.01\n");
-    fprintf(f, "MEMC-2Freq 0.1\n");
-    fprintf(f, "ExchangeVolumeDim 6.0 6.0 6.0\n");
-    fprintf(f, "ExchangeRatio 1\n");
-    fprintf(f, "ExchangeLargeKind DME\n");
-    fprintf(f, "ExchangeSmallKind SPCE\n");
-    fprintf(f, "LargeKindBackBone C1 O1\n");
-    fprintf(f, "SmallKindBackBone H1 O1\n");
-                fprintf(f, "CellBasisVector1 0 40.0 0.0 0.0\n");
-    fprintf(f, "CellBasisVector2 0 0.0 40.0 0.0\n");
-    fprintf(f, "CellBasisVector3 0 0.0 0.0 40.0\n");
-    fprintf(f, "CellBasisVector1 1 90.0 0.0 0.0\n");
-    fprintf(f, "CellBasisVector2 1 0.0 90.0 0.0\n");
-    fprintf(f, "CellBasisVector3 1 0.0 0.0 90.0\n");
-    fprintf(f, "CBMC_First 12\n");
-    fprintf(f, "CBMC_Nth 10\n");
-    fprintf(f, "CBMC_Ang 50\n");
-    fprintf(f, "CBMC_Dih 50\n");
-    fprintf(f, "OutputName repro\n");
-    fprintf(f, "RestartFreq True 10000000\n");
-    fprintf(f, "CheckpointFreq True 10000000\n");
-    fprintf(f, "DCDFreq True 10000000\n");
-    fprintf(f, "ConsoleFreq True 1\n");
-    fprintf(f, "BlockAverageFreq True 10000000\n");
-    fprintf(f, "HistogramFreq False 10000000\n");
-    fprintf(f, "OutEnergy True True\n");
-    fprintf(f, "OutPressure True True\n");
-    fprintf(f, "OutMolNum True True\n");
-    fprintf(f, "OutDensity True True\n");
-    fprintf(f, "OutVolume True True\n");
-    fprintf(f, "OutSurfaceTension False False\n");
-    fclose(f);
-
     origDir = getcwd(NULL, 0);
-    if (chdir("/tmp/gomc_pme_memc")) {
+    if (system("mkdir -p /tmp/gomc_ewald_memc")) {
+    }
+    if (system("cp ../test/input/Systems/MEMC/C2OH_ETB/* /tmp/gomc_ewald_memc/")) {
+    }
+    if (chdir("/tmp/gomc_ewald_memc")) {
     }
   }
 
@@ -1418,76 +1388,73 @@ protected:
       free(origDir);
     }
   }
-  char *origDir;
-};
 
-class EwaldMEMC2LiqTest : public ::testing::Test {
-protected:
-  void SetUp() override {
-    if (system("mkdir -p /tmp/gomc_pme_memc2liq")) {
-    }
-    if (system(
-            "cp ../test/input/Systems/MEMC/GEMC/* /tmp/gomc_pme_memc2liq/")) {
-    }
-
-    FILE *f = fopen("/tmp/gomc_pme_memc2liq/in.conf", "w");
+  // MEMC-<type> and IntraMEMC-<type> at equal frequency, nothing else.
+  void WriteConfig(const int type, const ulong steps) {
+    FILE *f = fopen("in.conf", "w");
     fprintf(f, "Restart False\n");
     fprintf(f, "Checkpoint False\n");
     fprintf(f, "ExpertMode False\n");
     fprintf(f, "PRNG INTSEED\n");
     fprintf(f, "Random_Seed 12345\n");
-    fprintf(f, "ParaTypeMIE True\n");
-    fprintf(f, "Parameters ./TraPPE_FF.inp\n");
-    fprintf(f, "Coordinates 0 ./DME-WAT_equil_BOX_0_restart.pdb\n");
-    fprintf(f, "Coordinates 1 ./DME-WAT_equil_BOX_1_restart.pdb\n");
-    fprintf(f, "Structure 0 ./DME-WAT_equil_BOX_0_restart.psf\n");
-    fprintf(f, "Structure 1 ./DME-WAT_equil_BOX_1_restart.psf\n");
-    fprintf(f, "Temperature 373.26\n");
+    fprintf(f, "ParaTypeCHARMM True\n");
+    fprintf(f, "Parameters ./C2OH_FF.inp\n");
+    fprintf(f, "Coordinates 0 ./C2OH_ETB_BOX_0.pdb\n");
+    fprintf(f, "Structure 0 ./C2OH_ETB_BOX_0.psf\n");
+    fprintf(f, "Coordinates 1 ./C2OH_ETB_BOX_1.pdb\n");
+    fprintf(f, "Structure 1 ./C2OH_ETB_BOX_1.psf\n");
+    fprintf(f, "GEMC NVT\n");
+    fprintf(f, "Temperature 375.0\n");
     fprintf(f, "Potential VDW\n");
     fprintf(f, "LRC True\n");
     fprintf(f, "IPC False\n");
     fprintf(f, "Rcut 10.0\n");
-    fprintf(f, "RcutLow 1.1\n");
+    fprintf(f, "RcutLow 1.0\n");
     fprintf(f, "Exclude 1-4\n");
     fprintf(f, "VDWGeometricSigma False\n");
     fprintf(f, "Ewald True\n");
-    fprintf(f, "CachedFourier False\n");
     fprintf(f, "ElectroStatic True\n");
-    fprintf(f, "Tolerance 0.0001\n");
+    fprintf(f, "CachedFourier False\n");
+    fprintf(f, "Tolerance 1e-05\n");
     fprintf(f, "1-4scaling 0.0\n");
+    fprintf(f, "RcutCoulomb 0 12.0\n");
+    fprintf(f, "RcutCoulomb 1 20.0\n");
     fprintf(f, "PressureCalc False 1000\n");
-    fprintf(f, "RunSteps 2\n");
-    fprintf(f, "EqSteps 1\n");
-    fprintf(f, "AdjSteps 1\n");
-    fprintf(f, "DisFreq 0.37\n");
-    fprintf(f, "RotFreq 0.37\n");
-    fprintf(f, "SwapFreq 0.1\n");
-    fprintf(f, "RegrowthFreq 0.05\n");
-    fprintf(f, "VolFreq 0.01\n");
-    fprintf(f, "MEMC-2-LiqFreq 0.1\n");
-    fprintf(f, "ExchangeVolumeDim 6.0 6.0 6.0\n");
+    fprintf(f, "RunSteps %lu\n", steps);
+    fprintf(f, "EqSteps 100\n");
+    fprintf(f, "AdjSteps 50\n");
+    fprintf(f, "DisFreq 0.0\n");
+    fprintf(f, "RotFreq 0.0\n");
+    fprintf(f, "SwapFreq 0.0\n");
+    fprintf(f, "RegrowthFreq 0.0\n");
+    fprintf(f, "VolFreq 0.0\n");
+    fprintf(f, "MEMC-%dFreq 0.5\n", type);
+    fprintf(f, "IntraMEMC-%dFreq 0.5\n", type);
+    fprintf(f, "ExchangeVolumeDim 4.0 4.0 4.0\n");
     fprintf(f, "ExchangeRatio 1\n");
-    fprintf(f, "ExchangeLargeKind DME\n");
-    fprintf(f, "ExchangeSmallKind SPCE\n");
-    fprintf(f, "LargeKindBackBone C1 O1\n");
-    fprintf(f, "SmallKindBackBone H1 O1\n");
-                fprintf(f, "CellBasisVector1 0 40.0 0.0 0.0\n");
-    fprintf(f, "CellBasisVector2 0 0.0 40.0 0.0\n");
-    fprintf(f, "CellBasisVector3 0 0.0 0.0 40.0\n");
-    fprintf(f, "CellBasisVector1 1 90.0 0.0 0.0\n");
-    fprintf(f, "CellBasisVector2 1 0.0 90.0 0.0\n");
-    fprintf(f, "CellBasisVector3 1 0.0 0.0 90.0\n");
+    fprintf(f, "ExchangeLargeKind ETB\n");
+    fprintf(f, "ExchangeSmallKind C2OH\n");
+    // MEMC-2 aligns two backbone atoms; MEMC-3 grows the large molecule from
+    // one, and requires the same name twice.
+    fprintf(f, "LargeKindBackBone %s\n", type == 3 ? "O1 O1" : "C1 O1");
+    fprintf(f, "SmallKindBackBone C1 O1\n");
+    fprintf(f, "CellBasisVector1 0 46.8832979635 0.0 0.0\n");
+    fprintf(f, "CellBasisVector2 0 0.0 46.8832979635 0.0\n");
+    fprintf(f, "CellBasisVector3 0 0.0 0.0 46.8832979635\n");
+    fprintf(f, "CellBasisVector1 1 84.3547199925 0.0 0.0\n");
+    fprintf(f, "CellBasisVector2 1 0.0 84.3547199925 0.0\n");
+    fprintf(f, "CellBasisVector3 1 0.0 0.0 84.3547199925\n");
     fprintf(f, "CBMC_First 12\n");
     fprintf(f, "CBMC_Nth 10\n");
     fprintf(f, "CBMC_Ang 50\n");
     fprintf(f, "CBMC_Dih 50\n");
-    fprintf(f, "OutputName repro\n");
-    fprintf(f, "RestartFreq True 10000000\n");
-    fprintf(f, "CheckpointFreq True 10000000\n");
+    fprintf(f, "OutputName memc\n");
+    fprintf(f, "RestartFreq False 10000000\n");
+    fprintf(f, "CheckpointFreq False 10000000\n");
     fprintf(f, "CoordinatesFreq False 10000000\n");
-    fprintf(f, "DCDFreq True 10000000\n");
-    fprintf(f, "ConsoleFreq True 1\n");
-    fprintf(f, "BlockAverageFreq True 10000000\n");
+    fprintf(f, "DCDFreq False 10000000\n");
+    fprintf(f, "ConsoleFreq True 10000000\n");
+    fprintf(f, "BlockAverageFreq False 10000000\n");
     fprintf(f, "HistogramFreq False 10000000\n");
     fprintf(f, "OutEnergy True True\n");
     fprintf(f, "OutPressure True True\n");
@@ -1496,226 +1463,50 @@ protected:
     fprintf(f, "OutVolume True True\n");
     fprintf(f, "OutSurfaceTension False False\n");
     fclose(f);
+  }
 
-    origDir = getcwd(NULL, 0);
-    if (chdir("/tmp/gomc_pme_memc2liq")) {
+  void RunAndCheck(const int type, const ulong steps) {
+    WriteConfig(type, steps);
+    Simulation sim("in.conf");
+    sim.RunSimulation();
+
+    // Both move kinds must have been accepted, or the accept path of
+    // MolExchangeReciprocal was never exercised.
+    uint memcAccepted = 0, intraAccepted = 0;
+    for (uint b = 0; b < BOX_TOTAL; ++b) {
+      memcAccepted += sim.GetMoveSettings().GetAcceptTot(b, mv::MEMC);
+      intraAccepted += sim.GetMoveSettings().GetAcceptTot(b, mv::INTRA_MEMC);
+    }
+    std::cout << "MEMC-" << type << " accepted: inter " << memcAccepted
+              << ", intra " << intraAccepted << std::endl;
+    EXPECT_GT(memcAccepted, 0u) << "no inter-box MEMC-" << type << " accepted";
+    EXPECT_GT(intraAccepted, 0u) << "no intra-box MEMC-" << type << " accepted";
+
+    // Tracked (incremental) energies against a full recomputation. Simulation
+    // only overwrites the tracked energies after a drift of 1e10, and its own
+    // RecalculateAndCheck compares without assigning, so this is a real check.
+    const SystemPotential tracked = sim.GetSystemEnergy();
+    sim.GetEwald()->UpdateVectorsAndRecipTerms(false);
+    const SystemPotential fresh = sim.GetCalcEnergy().SystemTotal();
+    for (uint b = 0; b < BOXES_WITH_U_NB; ++b) {
+      const Energy &t = tracked.boxEnergy[b];
+      const Energy &r = fresh.boxEnergy[b];
+      std::cout << "box " << b << " recip tracked " << std::setprecision(12)
+                << t.recip << " recomputed " << r.recip << std::endl;
+      auto tol = [](const double x) { return 1e-7 * std::max(1.0, std::abs(x)); };
+      EXPECT_NEAR(t.recip, r.recip, tol(r.recip)) << "box " << b;
+      EXPECT_NEAR(t.real, r.real, tol(r.real)) << "box " << b;
+      EXPECT_NEAR(t.self, r.self, tol(r.self)) << "box " << b;
+      EXPECT_NEAR(t.correction, r.correction, tol(r.correction)) << "box " << b;
+      EXPECT_NEAR(t.inter, r.inter, tol(r.inter)) << "box " << b;
+      EXPECT_NEAR(t.total, r.total, tol(r.total)) << "box " << b;
     }
   }
 
-  void TearDown() override {
-    if (origDir) {
-      if (chdir(origDir)) {
-      }
-      free(origDir);
-    }
-  }
   char *origDir;
 };
-TEST_F(EwaldMEMCTest, MEMC2MoveConsistency) {
-  Simulation sim("in.conf");
-  Ewald *ewald = dynamic_cast<Ewald *>(sim.GetEwald());
-  ASSERT_NE(ewald, nullptr);
 
-  uint sourceBox = 0;
-  uint destBox = 1;
-  sim.GetSystemEnergy() = sim.GetCalcEnergy().SystemTotal();
+TEST_F(EwaldMEMCTest, MEMC2MoveConsistency) { RunAndCheck(2, 1000); }
 
-  // Need to force setup of S_ref for both boxes, similar to
-  // MultiBoxCacheConsistency
-  ewald->RecipInit(sourceBox, sim.GetBoxDim());
-  ewald->BoxReciprocalSetup(sourceBox, sim.GetCoordinates());
-  ewald->UpdateRecipVec(sourceBox);
-  ewald->RecipInit(destBox, sim.GetBoxDim());
-  ewald->BoxReciprocalSetup(destBox, sim.GetCoordinates());
-  ewald->UpdateRecipVec(destBox);
-
-  // Pick large molecule to move (DME)
-  uint largeMolIndex = 0;
-  for (uint i = 0; i < sim.GetMolecules().count; ++i) {
-    if (sim.GetMolecules().GetKind(i).name == "DME") {
-      largeMolIndex = i;
-      break;
-    }
-  }
-  MoleculeKind const &largeKind = sim.GetMolecules().GetKind(largeMolIndex);
-  uint largeStartAtom = sim.GetMolecules().MolStart(largeMolIndex);
-
-  cbmc::TrialMol oldLargeMol(largeKind, sim.GetBoxDim(), sourceBox);
-  oldLargeMol.SetCoords(sim.GetCoordinates(), largeStartAtom);
-  cbmc::TrialMol newLargeMol(largeKind, sim.GetBoxDim(), destBox);
-  XYZArray largeCoordsShifted(sim.GetCoordinates().Count());
-  for (uint i = 0; i < largeCoordsShifted.Count(); ++i) {
-    largeCoordsShifted.Set(i, sim.GetCoordinates().Get(i));
-  }
-  XYZ move(1.0, 1.0, 1.0);
-  for (uint i = 0; i < largeKind.NumAtoms(); ++i) {
-    largeCoordsShifted.Set(largeStartAtom + i,
-                           largeCoordsShifted.Get(largeStartAtom + i) + move);
-  }
-  newLargeMol.SetCoords(largeCoordsShifted, largeStartAtom);
-
-  // Pick small molecule to move (SPCE)
-  uint smallMolIndex = 0;
-  for (uint i = 0; i < sim.GetMolecules().count; ++i) {
-    if (sim.GetMolecules().GetKind(i).name == "SPCE") {
-      smallMolIndex = i;
-      break;
-    }
-  }
-  MoleculeKind const &smallKind = sim.GetMolecules().GetKind(smallMolIndex);
-  uint smallStartAtom = sim.GetMolecules().MolStart(smallMolIndex);
-
-  cbmc::TrialMol oldSmallMol(smallKind, sim.GetBoxDim(), destBox);
-  oldSmallMol.SetCoords(sim.GetCoordinates(), smallStartAtom);
-  cbmc::TrialMol newSmallMol(smallKind, sim.GetBoxDim(), sourceBox);
-  XYZArray smallCoordsShifted(sim.GetCoordinates().Count());
-  for (uint i = 0; i < smallCoordsShifted.Count(); ++i) {
-    smallCoordsShifted.Set(i, sim.GetCoordinates().Get(i));
-  }
-  for (uint i = 0; i < smallKind.NumAtoms(); ++i) {
-    smallCoordsShifted.Set(smallStartAtom + i,
-                           smallCoordsShifted.Get(smallStartAtom + i) - move);
-  }
-  newSmallMol.SetCoords(smallCoordsShifted, smallStartAtom);
-
-  // Simulate MEMC2 evaluations:
-  // 1. Delete Large from Source
-  // 2. Insert Large to Dest
-  // 3. Delete Small from Dest
-  // 4. Insert Small to Source
-  double recipGainLarge =
-      ewald->SwapDestRecip(newLargeMol, destBox, largeMolIndex);
-  double recipLoseLarge =
-      ewald->SwapSourceRecip(oldLargeMol, sourceBox, largeMolIndex);
-
-  double recipGainSmall =
-      ewald->SwapDestRecip(newSmallMol, sourceBox, smallMolIndex);
-  double recipLoseSmall =
-      ewald->SwapSourceRecip(oldSmallMol, destBox, smallMolIndex);
-
-  ewald->UpdateRecip(sourceBox);
-  ewald->UpdateRecip(destBox);
-
-  // Apply coordinate changes for full recalculation
-  for (uint i = 0; i < largeKind.NumAtoms(); ++i) {
-    sim.GetCoordinates().Set(largeStartAtom + i,
-                             largeCoordsShifted.Get(largeStartAtom + i));
-  }
-  for (uint i = 0; i < smallKind.NumAtoms(); ++i) {
-    sim.GetCoordinates().Set(smallStartAtom + i,
-                             smallCoordsShifted.Get(smallStartAtom + i));
-  }
-
-  ewald->UpdateVectorsAndRecipTerms(false);
-  sim.GetSystemEnergy() = sim.GetCalcEnergy().SystemTotal();
-
-  double actualEnergySource = sim.GetSystemEnergy().boxEnergy[sourceBox].recip;
-  double expectedEnergySource =
-      sim.GetSystemEnergy().boxEnergy[sourceBox].recip;
-  double actualEnergyDest = sim.GetSystemEnergy().boxEnergy[destBox].recip;
-  double expectedEnergyDest = sim.GetSystemEnergy().boxEnergy[destBox].recip;
-
-  EXPECT_NEAR(expectedEnergySource, actualEnergySource, 1e-1);
-  EXPECT_NEAR(expectedEnergyDest, actualEnergyDest, 1e-1);
-}
-
-TEST_F(EwaldMEMC2LiqTest, MEMC2LiqMoveConsistency) {
-  // Essentially the same operations, testing consistency during liquid MEMC
-  // variant
-  Simulation sim("in.conf");
-  Ewald *ewald = dynamic_cast<Ewald *>(sim.GetEwald());
-  ASSERT_NE(ewald, nullptr);
-
-  uint sourceBox = 1;
-  uint destBox = 0; // swap direction
-  sim.GetSystemEnergy() = sim.GetCalcEnergy().SystemTotal();
-
-  ewald->RecipInit(sourceBox, sim.GetBoxDim());
-  ewald->BoxReciprocalSetup(sourceBox, sim.GetCoordinates());
-  ewald->UpdateRecipVec(sourceBox);
-  ewald->RecipInit(destBox, sim.GetBoxDim());
-  ewald->BoxReciprocalSetup(destBox, sim.GetCoordinates());
-  ewald->UpdateRecipVec(destBox);
-
-  // For MEMC-2-Liq, we still swap large <-> small between boxes
-  uint largeMolIndex = 0;
-  for (uint i = 0; i < sim.GetMolecules().count; ++i) {
-    if (sim.GetMolecules().GetKind(i).name == "DME") {
-      largeMolIndex = i;
-      break;
-    }
-  }
-  MoleculeKind const &largeKind = sim.GetMolecules().GetKind(largeMolIndex);
-  uint largeStartAtom = sim.GetMolecules().MolStart(largeMolIndex);
-
-  cbmc::TrialMol oldLargeMol(largeKind, sim.GetBoxDim(), sourceBox);
-  oldLargeMol.SetCoords(sim.GetCoordinates(), largeStartAtom);
-  cbmc::TrialMol newLargeMol(largeKind, sim.GetBoxDim(), destBox);
-  XYZArray largeCoordsShifted(sim.GetCoordinates().Count());
-  for (uint i = 0; i < largeCoordsShifted.Count(); ++i) {
-    largeCoordsShifted.Set(i, sim.GetCoordinates().Get(i));
-  }
-  XYZ move(0.5, -0.5, 2.0);
-  for (uint i = 0; i < largeKind.NumAtoms(); ++i) {
-    largeCoordsShifted.Set(largeStartAtom + i,
-                           largeCoordsShifted.Get(largeStartAtom + i) + move);
-  }
-  newLargeMol.SetCoords(largeCoordsShifted, largeStartAtom);
-
-  uint smallMolIndex = 0;
-  for (uint i = 0; i < sim.GetMolecules().count; ++i) {
-    if (sim.GetMolecules().GetKind(i).name == "SPCE") {
-      smallMolIndex = i;
-      break;
-    }
-  }
-  MoleculeKind const &smallKind = sim.GetMolecules().GetKind(smallMolIndex);
-  uint smallStartAtom = sim.GetMolecules().MolStart(smallMolIndex);
-
-  cbmc::TrialMol oldSmallMol(smallKind, sim.GetBoxDim(), destBox);
-  oldSmallMol.SetCoords(sim.GetCoordinates(), smallStartAtom);
-  cbmc::TrialMol newSmallMol(smallKind, sim.GetBoxDim(), sourceBox);
-  XYZArray smallCoordsShifted(sim.GetCoordinates().Count());
-  for (uint i = 0; i < smallCoordsShifted.Count(); ++i) {
-    smallCoordsShifted.Set(i, sim.GetCoordinates().Get(i));
-  }
-  for (uint i = 0; i < smallKind.NumAtoms(); ++i) {
-    smallCoordsShifted.Set(smallStartAtom + i,
-                           smallCoordsShifted.Get(smallStartAtom + i) - move);
-  }
-  newSmallMol.SetCoords(smallCoordsShifted, smallStartAtom);
-
-  double recipGainLarge =
-      ewald->SwapDestRecip(newLargeMol, destBox, largeMolIndex);
-  double recipLoseLarge =
-      ewald->SwapSourceRecip(oldLargeMol, sourceBox, largeMolIndex);
-  double recipGainSmall =
-      ewald->SwapDestRecip(newSmallMol, sourceBox, smallMolIndex);
-  double recipLoseSmall =
-      ewald->SwapSourceRecip(oldSmallMol, destBox, smallMolIndex);
-
-  ewald->UpdateRecip(sourceBox);
-  ewald->UpdateRecip(destBox);
-
-  for (uint i = 0; i < largeKind.NumAtoms(); ++i) {
-    sim.GetCoordinates().Set(largeStartAtom + i,
-                             largeCoordsShifted.Get(largeStartAtom + i));
-  }
-  for (uint i = 0; i < smallKind.NumAtoms(); ++i) {
-    sim.GetCoordinates().Set(smallStartAtom + i,
-                             smallCoordsShifted.Get(smallStartAtom + i));
-  }
-
-  ewald->UpdateVectorsAndRecipTerms(false);
-  sim.GetSystemEnergy() = sim.GetCalcEnergy().SystemTotal();
-
-  double actualEnergySource = sim.GetSystemEnergy().boxEnergy[sourceBox].recip;
-  double expectedEnergySource =
-      sim.GetSystemEnergy().boxEnergy[sourceBox].recip;
-  double actualEnergyDest = sim.GetSystemEnergy().boxEnergy[destBox].recip;
-  double expectedEnergyDest = sim.GetSystemEnergy().boxEnergy[destBox].recip;
-
-  EXPECT_NEAR(expectedEnergySource, actualEnergySource, 1e-1);
-  EXPECT_NEAR(expectedEnergyDest, actualEnergyDest, 1e-1);
-}
+TEST_F(EwaldMEMCTest, MEMC3MoveConsistency) { RunAndCheck(3, 1000); }
 #endif
