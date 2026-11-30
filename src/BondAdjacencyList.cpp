@@ -135,7 +135,7 @@ void BondAdjacencyList::connectedComponents(
     if (!visited[v]) {
       std::vector<uint> moleculeX;
       DFSUtil(v, this->head[v], this->head, visited, moleculeX);
-      moleculeXAtomIDY.push_back(moleculeX);
+      moleculeXAtomIDY.push_back(std::move(moleculeX));
     }
   }
   delete[] visited;
