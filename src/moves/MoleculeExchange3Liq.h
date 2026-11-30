@@ -368,10 +368,18 @@ inline uint MoleculeExchange3Liq::Transform() {
     cellList.RemoveMol(molIndex[sourceBox][n - 1], sourceBox, coordCurrRef);
     molRef.kinds[kindIndex[sourceBox][n - 1]].BuildIDOld(
         oldMol[sourceBox][n - 1], molIndex[sourceBox][n - 1]);
-    // If we find overlap, we still need to move the molecules so we can
-    // reset things properly later, but we don't update the energy because
-    // we will reject the move
-    overlap |= newMol[sourceBox][n].HasOverlap();
+    // The molecule just built is oldMol[sourceBox][n - 1], as in
+    // MoleculeExchange2Liq. 
+    //
+    // The line below used to read: overlap |=newMol[sourceBox][n]
+    //
+    // That led to the code reading one index past the end of the vector, 
+    // producing an indeterminate bool that CalcEn could read as
+    // overlap (skipping the Ewald terms) while Accept could read as no overlap
+    // (accepting the move).  The result was the Ewald reciprocal and correction
+    // energies were never applied. 
+    
+    overlap |= oldMol[sourceBox][n - 1].HasOverlap();
     if (!overlap) {
       // Add bonded energy because we don't consider it in DCRotate.cpp
       oldMol[sourceBox][n - 1].AddEnergy(
