@@ -43,7 +43,8 @@ output.txt
 *.orig
 
 ##test output
-#test/input/Systems/**/out_*.dat
+test/input/Systems/**/out_*.dat
+test/input/Systems/**/Blk_*.dat
 test/input/Systems/**/*.chk
 test/input/Systems/**/*.dcd
 test/input/Systems/**/*.BAK
