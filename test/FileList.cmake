@@ -6,10 +6,16 @@ set(TestSources
     #test/src/PSFParserTest.cpp
     test/src/ConsistentTrajectoryTest.cpp
     test/src/CheckpointTest.cpp
+    test/src/MieExponentTest.cpp
+    test/src/EwaldRealTableTest.cpp
+    test/src/ForcefieldAnalyticTest.cpp
+    test/src/TestEwaldMoves.cpp
+    test/src/TestMultiBoxEwald.cpp
 )
 
 set(TestHeaders
     lib/NumLib.h
+    src/EwaldRealTable.h
 )
 
 set(GOMCSources 
@@ -114,8 +120,13 @@ set(GOMCHeaders
    src/FFDihedrals.h
    src/FFExp6.h
    src/FFParticle.h
+   src/MiePotential.h
+   src/CoulEvaluators.h
+   src/VdwEvaluators.h
    src/FFSetup.h
+   src/FFAdapter.h
    src/FFShift.h
+   src/FFVdwStd.h
    src/FFSwitch.h
    src/FFSwitchMartini.h
    src/FixedWidthReader.h

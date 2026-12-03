@@ -519,12 +519,15 @@ inline void IntraMoleculeExchange1::CalcEn() {
   correctDiff = 0.0;
 
   if (!overlap) {
-    // MolExchangeReciprocal returns the total change in recip energy. It
-    // accumulates with each call, so we should use only the last of the two.
+    // The second call builds on the first: it starts from the sums the
+    // first left in sumRnew/sumInew and returns only its own change,
+    // E(S_A+B) - E(S_A). The move's change is therefore the sum of the two.
+    // Taking only the second dropped A's contribution from both the
+    // acceptance and the tracked energy; EwaldMEMCTest catches the drift.
     recipDiff = calcEwald->MolExchangeReciprocal(newMolA, oldMolA, molIndexA,
                                                  molIndexA, true);
-    recipDiff = calcEwald->MolExchangeReciprocal(newMolB, oldMolB, molIndexB,
-                                                 molIndexB, false);
+    recipDiff += calcEwald->MolExchangeReciprocal(newMolB, oldMolB, molIndexB,
+                                                  molIndexB, false);
 
     // No need to contribute the self and correction energy since insertion
     // and deletion are rigid body

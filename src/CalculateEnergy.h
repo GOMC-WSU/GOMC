@@ -179,6 +179,67 @@ public:
                     const uint molIndex, const uint box) const;
 
 private:
+  // use templates to eliminate branching
+  // FFType is the concrete forcefield; see ForcefieldDispatch.h. Kernels must
+  // call through it with the qualified form ff.FFType::CalcEn(...), otherwise
+  // the call stays virtual.
+  //! HasLambda: whether this box has a fractional (being coupled in/out)
+  //! molecule. False for every ordinary simulation, and when false the lambda
+  //! and soft-core handling is compiled out of the pair loop entirely.
+  template <bool HasLambda, bool HasCharge, typename BoxType,
+            typename FFType>
+  void BoxInterTemplate(const FFType &ff, XYZArray const &coords,
+                        const BoxType &boxAxes, const uint box, double &tempREn,
+                        double &tempLJEn, const std::vector<int> &cellVector,
+                        const std::vector<int> &cellStartIndex,
+                        const std::vector<int> &mapParticleToCell,
+                        const std::vector<std::vector<int>> &neighborList,
+                        const int nPacked);
+
+  template <bool HasLambda, bool HasCharge, typename BoxType,
+            typename FFType>
+  void BoxForceTemplate(const FFType &ff, XYZArray const &coords,
+                        XYZArray &atomForce,
+                        XYZArray &molForce, const BoxType &boxAxes,
+                        const uint box, double &tempREn, double &tempLJEn,
+                        const std::vector<int> &cellVector,
+                        const std::vector<int> &cellStartIndex,
+                        const std::vector<int> &mapParticleToCell,
+                        const std::vector<std::vector<int>> &neighborList);
+
+  template <typename BoxType, typename FFType>
+  void VirialCalcTemplate(const FFType &ff, const BoxType &boxAxes,
+                          const uint box, double &vT11,
+                          double &vT12, double &vT13, double &vT22,
+                          double &vT23, double &vT33, double &rT11,
+                          double &rT12, double &rT13, double &rT22,
+                          double &rT23, double &rT33,
+                          const std::vector<int> &cellVector,
+                          const std::vector<int> &cellStartIndex,
+                          const std::vector<int> &mapParticleToCell,
+                          const std::vector<std::vector<int>> &neighborList,
+                          const int nPacked);
+  // templates used for single molecule moves
+  template <typename BoxType, typename FFType>
+  bool MoleculeInterTemplate(const FFType &ff, Intermolecular &inter_LJ,
+                             Intermolecular &inter_coulomb,
+                             XYZArray const &molCoords, const uint molIndex,
+                             const uint box, const BoxType &boxAxes) const;
+
+  template <typename BoxType, typename FFType>
+  void ParticleNonbondedTemplate(const FFType &ff, double *inter,
+                                 cbmc::TrialMol const &trialMol,
+                                 XYZArray const &trialPos, const uint partIndex,
+                                 const uint box, const uint trials,
+                                 const BoxType &boxAxes) const;
+
+  template <bool HasCharge, typename BoxType, typename FFType>
+  void ParticleInterTemplate(const FFType &ff, double *en, double *real,
+                             XYZArray const &trialPos,
+                             bool *overlap, const uint partIndex,
+                             const uint molIndex, const uint box,
+                             const uint trials, const BoxType &boxAxes) const;
+
   //! Calculates full TC energy for one box in current system
   void EnergyCorrection(SystemPotential &pot, BoxDimensions const &boxAxes,
                         const uint box) const;
@@ -287,6 +348,71 @@ private:
   std::vector<int> particleIndex;
   // stores charge for each global atom idx
   std::vector<double> particleCharge;
+
+#ifdef GOMC_PAIR_STATS
+  //
+  // Diagnostic counters for BoxInterTemplate's cell path, built only under
+  // -DGOMC_PAIR_STATS. They answer one question: what fraction of the pairs
+  // pass 1 evaluates are actually inside the cutoff?
+  //
+  // The cell grid is sized by the cutoff and then CLAMPED, so cells can be
+  // wider than the cutoff -- at 10K box 0 they are 14 A for a 12 A cutoff --
+  // and the fixed +-1 stencil then encloses far more volume than can
+  // contribute. The ratio below is the measured version of that, and it is
+  // what decides whether a variable stencil radius is worth building.
+  //
+  mutable double statRanges = 0.0;    //!< contiguous cell runs walked
+  mutable double statTailElems = 0.0; //!< candidates left to the scalar tail
+  mutable double statCandidates = 0.0;
+  mutable double statSurvVdw = 0.0;
+  mutable double statSurvCoul = 0.0;
+  mutable bool statPrinted = false;
+#endif
+
+  //! Permute the per-atom arrays into cell-list order, so the BoxInter pair
+  //! walk reads contiguously instead of gathering through cellVector. Buffers
+  //! are members and only ever grow, so this does not allocate per call.
+  void BuildCellOrdered(XYZArray const &coords,
+                        const std::vector<int> &cellVector,
+                        const std::vector<int> &mapParticleToCell);
+
+  // Per-atom data in cell-list order; filled by BuildCellOrdered and read by
+  // BoxInterTemplate. Slot k holds the atom cellVector[k].
+  std::vector<double> cellOrderX, cellOrderY, cellOrderZ, cellOrderCharge;
+  std::vector<int> cellOrderMol, cellOrderKind, cellOrderCell;
+
+
+  //! Pack every atom the cell list currently holds for `box` into contiguous
+  //! arrays, so a trial-position walk reads unit stride instead of gathering
+  //! through a chased index list. Returns the number of atoms packed.
+  //!
+  //! Only valid when the 27-cell stencil covers the whole box, which
+  //! StencilCoversBox() tests; otherwise the neighbor set depends on where the
+  //! trial position lands and this would enumerate too much.
+  //!
+  //! Built from the cell list rather than from molLookup on purpose: moves
+  //! like MoleculeExchange call RemoveMol on several molecules before running
+  //! their CBMC trials, so "every molecule the lookup says is in this box" is
+  //! not the same set. The cell list is the authority.
+  int BuildBoxPacked(XYZArray const &coords, const uint box) const;
+
+  //! True when a cell's 27 neighbors are every cell in the box, i.e. the cell
+  //! list selects the whole box and prunes nothing. Happens whenever an edge
+  //! is under 4 cutoffs, which covers every GEMC box we benchmark.
+  bool StencilCoversBox(const uint box) const;
+
+  // Per-atom data for one box, contiguous; filled by BuildBoxPacked and read
+  // by ParticleInterTemplate. Mutable because that walk is const; it is built
+  // before the trial loop's parallel region and only read inside it.
+  mutable std::vector<double> boxPackX, boxPackY, boxPackZ, boxPackCharge;
+  mutable std::vector<int> boxPackKind, boxPackMol;
+
+  // Cache state for BuildBoxPacked. See the comment on it in the .cpp for why
+  // the coords-pointer guard matters.
+  mutable bool boxPackValid = false;
+  mutable uint boxPackBox = 0;
+  mutable unsigned boxPackVersion = 0;
+  mutable int boxPackCount = 0;
   const MoleculeLookup &molLookup;
   const BoxDimensions &currentAxes;
   const CellList &cellList;

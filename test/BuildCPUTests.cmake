@@ -30,6 +30,24 @@ function(add_ensemble_test name ENSEMBLE_ID ENSEMBLE_LABEL)
              COMMAND ${name} --gtest_filter=BasicTypesTest.*)
     add_test(NAME MolLookupTest_${ENSEMBLE_LABEL}
              COMMAND ${name} --gtest_filter=CheckConsensusBeta.*)
+    add_test(NAME MieExponentTest_${ENSEMBLE_LABEL}
+             COMMAND ${name} --gtest_filter=MieExponentTest.*)
+    add_test(NAME EwaldRealTableTest_${ENSEMBLE_LABEL}
+             COMMAND ${name} --gtest_filter=EwaldRealTableTest.*)
+    add_test(NAME ForcefieldAnalyticTest_${ENSEMBLE_LABEL}
+             COMMAND ${name} --gtest_filter=ForcefieldAnalyticTest.*)
+    add_test(NAME EwaldMovesTest_${ENSEMBLE_LABEL}
+             COMMAND ${name} --gtest_filter=EwaldMovesTest.*)
+
+    if(${ENSEMBLE_ID} EQUAL 2 OR ${ENSEMBLE_ID} EQUAL 3)
+        add_test(NAME EwaldMultiBoxTest_${ENSEMBLE_LABEL}
+                 COMMAND ${name} --gtest_filter=EwaldMultiBoxTest.*)
+    endif()
+
+     if(${ENSEMBLE_ID} EQUAL 2)
+        add_test(NAME EwaldMEMCTest_${ENSEMBLE_LABEL}
+                 COMMAND ${name} --gtest_filter=EwaldMEMCTest.*)
+    endif()
 
     if(${ENSEMBLE_ID} EQUAL 2 OR ${ENSEMBLE_ID} EQUAL 3)
         add_test(NAME ConsistentTrajectoryTest_${ENSEMBLE_LABEL}
