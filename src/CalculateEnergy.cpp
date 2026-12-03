@@ -656,7 +656,6 @@ void CalculateEnergy::BoxInterTemplate(
   const int *const ordMol = cellOrderMol.data();
   const int *const ordKind = cellOrderKind.data();
   const int *const ordCell = cellOrderCell.data();
-  const int *const cellVec = cellVector.data();
   const int *const cellStart = cellStartIndex.data();
   const int nAtoms = (int)cellVector.size();
   const double rCutSqBox = boxAxes.rCutSq[box];
@@ -677,7 +676,7 @@ void CalculateEnergy::BoxInterTemplate(
     reduction(+ : tempREn, tempLJEn)                                           \
     firstprivate(box, num::qqFact, fracMol, fracVDW, fracCoul,                 \
                      ordX, ordY, ordZ, ordQ, ordMol, ordKind, ordCell,         \
-                     cellVec, cellStart, nAtoms, rCutSqBox, rCutSqVdw,         \
+                     cellStart, nAtoms, rCutSqBox, rCutSqVdw,                  \
                      rCutSqCoul, hasTab, tabLo, tabHi)
 #endif
   // loop over all particles
@@ -1362,7 +1361,6 @@ void CalculateEnergy::VirialCalcTemplate(
   const int *const ordMol = cellOrderMol.data();
   const int *const ordKind = cellOrderKind.data();
   const int *const ordCell = cellOrderCell.data();
-  const int *const cellVec = cellVector.data();
   const int *const cellStart = cellStartIndex.data();
   const int nAtoms = (int)cellVector.size();
   const double rCutSqBox = boxAxes.rCutSq[box];
@@ -1370,7 +1368,7 @@ void CalculateEnergy::VirialCalcTemplate(
 #if defined _OPENMP && _OPENMP >= 201511 // check if OpenMP version is 4.5
 #pragma omp parallel for default(none) shared(ff, neighborList, boxAxes)       \
     firstprivate(box, hasFraction, fracMol, fracVDW, fracCoul, ordX, ordY,     \
-                     ordZ, ordQ, ordMol, ordKind, ordCell, cellVec, cellStart, \
+                     ordZ, ordQ, ordMol, ordKind, ordCell, cellStart,          \
                      nAtoms, rCutSqBox)                                        \
     reduction(+ : vT11, vT12, vT13, vT22, vT23, vT33, rT11, rT12, rT13, rT22,  \
                   rT23, rT33)
