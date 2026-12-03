@@ -281,10 +281,7 @@ void CalculateEnergy::BuildCellOrdered(
 // grid and are unaffected by the paths this gates.
 //
 bool CalculateEnergy::StencilCoversBox(const uint box) const {
-  // The stencil is as wide as the box when it names every cell. With a radius
-  // of 1 that is the historical `27 cells` test; with a wider stencil the cell
-  // count it has to match is larger, so the constant will not do.
-  return cellList.StencilCells(box) == cellList.CellsInBox(box);
+  return cellList.CellsInBox(box) == NUMBER_OF_NEIGHBOR_CELL;
 }
 
 //
@@ -704,10 +701,8 @@ void CalculateEnergy::BoxInterTemplate(
     int vKind[SURV], vMol[VLAM];
 
     // loop over currCell neighboring cells
-    // Not NUMBER_OF_NEIGHBOR_CELL: the stencil radius varies with the cell
-    // grid now, so its size comes from the list itself.
-    const int nStencil = (int)neighborList[currCell].size();
-    for (int nCellIndex = 0; nCellIndex < nStencil; nCellIndex++) {
+    for (int nCellIndex = 0; nCellIndex < NUMBER_OF_NEIGHBOR_CELL;
+         nCellIndex++) {
       // find the index of neighboring cell
       const int neighborCell = neighborList[currCell][nCellIndex];
       // find the ending index in neighboring cell
@@ -1061,10 +1056,8 @@ void CalculateEnergy::BoxForceTemplate(
     //
     double fxi = 0.0, fyi = 0.0, fzi = 0.0;
 
-    // Not NUMBER_OF_NEIGHBOR_CELL: the stencil radius varies with the cell
-    // grid, so its size comes from the list itself.
-    const int nStencil = (int)neighborList[currCell].size();
-    for (int nCellIndex = 0; nCellIndex < nStencil; nCellIndex++) {
+    for (int nCellIndex = 0; nCellIndex < NUMBER_OF_NEIGHBOR_CELL;
+         nCellIndex++) {
       const int neighborCell = neighborList[currCell][nCellIndex];
       const int endIndex = cellStart[neighborCell + 1];
       // Slot order, not particle order; see the note in BoxInterTemplate.
@@ -1391,10 +1384,8 @@ void CalculateEnergy::VirialCalcTemplate(
     double dxs[GOMC_DISTSQ_CHUNK], dys[GOMC_DISTSQ_CHUNK],
         dzs[GOMC_DISTSQ_CHUNK];
 
-    // Not NUMBER_OF_NEIGHBOR_CELL: the stencil radius varies with the cell
-    // grid now, so its size comes from the list itself.
-    const int nStencil = (int)neighborList[currCell].size();
-    for (int nCellIndex = 0; nCellIndex < nStencil; nCellIndex++) {
+    for (int nCellIndex = 0; nCellIndex < NUMBER_OF_NEIGHBOR_CELL;
+         nCellIndex++) {
       const int neighborCell = neighborList[currCell][nCellIndex];
       const int endIndex = cellStart[neighborCell + 1];
       //
