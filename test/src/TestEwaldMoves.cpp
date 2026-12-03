@@ -412,7 +412,6 @@ TEST_F(EwaldMovesTest, VolumeMoveConsistency) {
 
   // Manually shift the box dims
   BoxDimensions newAxes = sim.GetBoxDim();
-  XYZ scale(1.05, 1.05, 1.05);
   newAxes.axis.Set(0, XYZ(newAxes.axis.Get(0).x * 1.05,
                           newAxes.axis.Get(0).y * 1.05,
                           newAxes.axis.Get(0).z * 1.05));
@@ -661,7 +660,7 @@ TEST_F(EwaldMovesTest, CombinedVolumeAndDisplacementMoveConsistency) {
 
   ewald->RecipInit(box, newAxes);
   ewald->BoxReciprocalSetup(box, newCoords);
-  double trialEnergy = ewald->BoxReciprocal(box, true);
+  ewald->BoxReciprocal(box, true);
 
   // REJECT Volume Move
   // Do not accept new volume / coords.
@@ -1011,7 +1010,7 @@ TEST_F(EwaldMovesTest, RejectedDisplacementConsistency) {
   }
 
   // Evaluate incremental dE but REJECT it
-  double dE = ewald->MolReciprocal(newCoords, molIndex, box);
+  ewald->MolReciprocal(newCoords, molIndex, box);
   ewald->backupMolCache();
 
   // Full rebuild to assert the reject left the original system perfectly intact
@@ -1036,7 +1035,6 @@ TEST_F(EwaldMovesTest, SmallVolumeMoveConsistency) {
 
   uint box = 0;
   sim.GetSystemEnergy() = sim.GetCalcEnergy().SystemTotal();
-  double initialEnergy = sim.GetSystemEnergy().boxEnergy[box].recip;
 
   // Use a tiny 1.0001 volume scaling factor that will NOT trigger kChanged =
   // true prior to the RecipInit lock. This explicitly tests the stale

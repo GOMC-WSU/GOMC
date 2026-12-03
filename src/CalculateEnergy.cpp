@@ -941,7 +941,9 @@ void CalculateEnergy::BoxForceTemplate(
   double *mForcex = molForce.x;
   double *mForcey = molForce.y;
   double *mForcez = molForce.z;
+#if defined _OPENMP && _OPENMP >= 201511
   int atomCount = atomForce.Count();
+#endif
 
   const int fracMol = HasLambda ? lambdaRef.GetMolIndex(box) : -1;
   const double fracVDW =
@@ -2068,8 +2070,8 @@ SystemPotential CalculateEnergy::BoxInter(SystemPotential potential,
   // atoms here) to the whole box.
   //
   // nPacked < 0 means "not taken"; the CUDA kernels always want the CSR form.
-  int nPacked = -1;
 #ifndef GOMC_CUDA
+  int nPacked = -1;
   if (StencilCoversBox(box)) {
     nPacked = BuildBoxPacked(coords, box);
   }
@@ -2193,17 +2195,6 @@ CalculateEnergy::BoxForce(SystemPotential potential, XYZArray const &coords,
   GOMC_EVENT_START(1, GomcProfileEvent::EN_BOX_FORCE);
 
   double tempREn = 0.0, tempLJEn = 0.0;
-  // make a pointer to atom force and mol force for OpenMP
-  double *aForcex = atomForce.x;
-  double *aForcey = atomForce.y;
-  double *aForcez = atomForce.z;
-  double *mForcex = molForce.x;
-  double *mForcey = molForce.y;
-  double *mForcez = molForce.z;
-#if defined _OPENMP && _OPENMP >= 201511
-  int atomCount = atomForce.Count();
-  int molCount = molForce.Count();
-#endif
 
   // Reset Force Arrays
   ResetForce(atomForce, molForce, box);
@@ -2240,8 +2231,9 @@ CalculateEnergy::BoxForce(SystemPotential potential, XYZArray const &coords,
   CallBoxForceGPU(forcefield.particles->getCUDAVars(), cellVector,
                   cellStartIndex, neighborList, mapParticleToCell, coords,
                   boxAxes, electrostatic, particleCharge, particleKind,
-                  particleMol, tempREn, tempLJEn, aForcex, aForcey, aForcez,
-                  mForcex, mForcey, mForcez, atomForce.Count(),
+                  particleMol, tempREn, tempLJEn, atomForce.x, atomForce.y,
+                  atomForce.z, molForce.x, molForce.y, molForce.z,
+                  atomForce.Count(),
                   molForce.Count(), forcefield.sc_coul, forcefield.sc_sigma_6,
                   forcefield.sc_alpha, forcefield.sc_power, box);
 
@@ -2320,8 +2312,8 @@ Virial CalculateEnergy::VirialCalc(const uint box) {
   std::vector<std::vector<int>> neighborList;
 
   // Whole-box path, as in BoxInter(); see StencilCoversBox().
-  int nPacked = -1;
 #ifndef GOMC_CUDA
+  int nPacked = -1;
   if (StencilCoversBox(box)) {
     nPacked = BuildBoxPacked(currentCoords, box);
   }

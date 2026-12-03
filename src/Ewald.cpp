@@ -59,7 +59,8 @@ Ewald::Ewald(StaticVals &stat, System &sys)
       currentAxes(sys.boxDimRef), currentCOM(sys.com), sysPotRef(sys.potential),
       lambdaRef(sys.lambdaRef), imageSize{}, imageSizeRef{}, imageTotal{},
       kmax{}, sumRnew{}, sumInew{}, sumRref{}, sumIref{}, kx{}, kxRef{}, ky{},
-      kyRef{}, kz{}, kzRef{}, hsqr{}, hsqrRef{}, prefact{}, prefactRef{},
+      kyRef{}, kz{}, kzRef{}, kx_ind{}, kx_indRef{}, ky_ind{}, ky_indRef{},
+      kz_ind{}, kz_indRef{}, hsqr{}, hsqrRef{}, prefact{}, prefactRef{},
       boxStart{}, boxEnd{} {
   ewald = false;
   electrostatic = false;
@@ -730,7 +731,6 @@ double Ewald::BoxReciprocal(uint box, bool isNewVolume) const {
 double Ewald::MolReciprocal(XYZArray const &molCoords, const uint molIndex,
                             const uint box) {
   double energyRecipNew = 0.0;
-  double energyRecipOld = 0.0;
 
   if (box < BOXES_WITH_U_NB) {
     GOMC_EVENT_START(1, GomcProfileEvent::RECIP_MOL_ENERGY);
@@ -856,8 +856,6 @@ double Ewald::MolReciprocal(XYZArray const &molCoords, const uint molIndex,
                         prefactRef[box][i];
     }
 #endif
-    // energyRecipOld is not needed for the analytical difference, 
-    // but the GOMC_EVENT_STOP remains.
     GOMC_EVENT_STOP(1, GomcProfileEvent::RECIP_MOL_ENERGY);
   }
   return energyRecipNew;
@@ -869,7 +867,6 @@ double Ewald::MolReciprocal(XYZArray const &molCoords, const uint molIndex,
 double Ewald::SwapDestRecip(const cbmc::TrialMol &newMol, const uint box,
                             const int molIndex) {
   double energyRecipNew = 0.0;
-  double energyRecipOld = 0.0;
 
   if (box < BOXES_WITH_U_NB) {
     GOMC_EVENT_START(1, GomcProfileEvent::RECIP_SWAP_ENERGY);
@@ -975,7 +972,6 @@ double Ewald::ChangeLambdaRecip(XYZArray const &molCoords,
                                 const double lambdaOld, const double lambdaNew,
                                 const uint molIndex, const uint box) {
   double energyRecipNew = 0.0;
-  double energyRecipOld = 0.0;
 
   if (box < BOXES_WITH_U_NB) {
     GOMC_EVENT_START(1, GomcProfileEvent::RECIP_NEMTMC_ENERGY);
@@ -1191,7 +1187,6 @@ void Ewald::RecipInit(uint box, BoxDimensions const &boxAxes) {
 double Ewald::SwapSourceRecip(const cbmc::TrialMol &oldMol, const uint box,
                               const int molIndex) {
   double energyRecipNew = 0.0;
-  double energyRecipOld = 0.0;
 
   if (box < BOXES_WITH_U_NB) {
     GOMC_EVENT_START(1, GomcProfileEvent::RECIP_SWAP_ENERGY);
@@ -1300,7 +1295,6 @@ double Ewald::MolExchangeReciprocal(const std::vector<cbmc::TrialMol> &newMol,
                                     const std::vector<uint> &molIndexOld,
                                     bool first_call) {
   double energyRecipNew = 0.0;
-  double energyRecipOld = 0.0;
   // Change in reciprocal happens in the same box.
   uint box = newMol[0].GetBox();
 
