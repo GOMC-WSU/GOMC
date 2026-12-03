@@ -380,7 +380,7 @@ void Ewald::BoxReciprocalSetup(uint box, XYZArray const &molCoords) {
         }
       }
       if (mol_len > 0) molLengths.push_back(mol_len);
-      thisMol++;
+      ++thisMol;
     }
     int numFlatAtoms = flatCoords.size();
 
@@ -570,7 +570,7 @@ void Ewald::BoxReciprocalSums(uint box, XYZArray const &molCoords) {
         }
       }
       if (mol_len > 0) molLengths.push_back(mol_len);
-      thisMol++;
+      ++thisMol;
     }
     int numFlatAtoms = flatCoords.size();
     // Fill cache
