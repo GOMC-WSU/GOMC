@@ -110,6 +110,241 @@ static inline bool MieVdwDispatch(const FFType &ff, const double *vDistSq,
 }
 
 //
+// ---------------------------------------------------------------------------
+// Survivor compaction: pass 2 of every chunked pair loop
+// ---------------------------------------------------------------------------
+//
+// The pair loops in BoxInterTemplate (both paths), BoxForceTemplate and
+// ParticleInterTemplate all run in three passes over a chunk of up to
+// GOMC_DISTSQ_CHUNK candidates:
+//
+//   1. compute distSq for every candidate (contiguous, branch-free);
+//   2. CompactSurvivors: keep the candidates inside the cutoffs, writing them
+//      to one dense list per kernel (van der Waals and Coulomb);
+//   3. run each kernel over its list with no cutoff test at all.
+//
+// Pass 2 is the only place in the file that uses AVX-512 intrinsics, and this
+// is the only copy of it. It exists because the cutoff branch it replaces is
+// taken for roughly 10-20% of candidates, close to the worst case for a branch
+// predictor: the annotate before this change had 7.84% of BoxInter on that one
+// branch, plus 11.35% on the loop control around it.
+//
+// Rules every caller relies on:
+//
+//  * A candidate survives if distSq < cut.box (strict) and, with SkipSameMol,
+//    it is not on molecule currMol. It goes on the vdW list if also
+//    distSq <= cut.vdw, and on the Coulomb list if distSq <= cut.coul. `<=`
+//    puts the boundary on the same side as the `rCut < distSq` tests in
+//    FFAdapter that these masks replace: a pair exactly at the cutoff
+//    contributed there and must contribute here.
+//
+//  * Order is preserved. Each list holds its pairs in candidate order, so
+//    pass 3 adds them in the same sequence the old fused loop did and the
+//    sums are bit-for-bit unchanged.
+//
+//  * The AVX-512 loop and the scalar loop produce identical lists. The scalar
+//    loop is both the remainder (m % 8 candidates) and the whole of pass 2 on
+//    a build without AVX-512 (anything below -march=x86-64-v4 / znver4); it is
+//    the reference, and the vector loop is an optimisation of it.
+//
+// Two output forms:
+//
+//  * Values: the lists hold the pair data itself -- distSq, the partner's
+//    kind and charge, and its molecule when storeMol is set (only needed when
+//    a fractional molecule may be involved). Used by the energy kernels,
+//    which need two doubles per pair.
+//  * Indices: the lists hold the chunk offset k of each survivor, and pass 3
+//    reads distSq[k] and the per-atom arrays itself. Used by the force kernel,
+//    which needs four doubles per pair (distSq and the three minimum-image
+//    components); compacting the data would cost five masked stores per list
+//    against one for the offset.
+//
+// Two flags in the result:
+//
+//  * tabBad: some Coulomb survivor fell outside the real-space table window
+//    [cut.tabLo, cut.tabHi), so pass 3 must use the checked lookup. It is
+//    accumulated as a mask OR rather than a counter on purpose: the two
+//    survivor counters already form a serial kmovb -> popcnt -> add chain
+//    across iterations, and a third would cost more than the branch it
+//    removes.
+//  * over: with CheckOverlap, some survivor is closer than cut.low. That was a
+//    branch on every surviving pair in pass 3; as a mask it costs one compare
+//    per eight candidates. cut.low is far inside cut.vdw, so any overlapping
+//    pair is on the vdW list anyway and nothing is missed.
+//
+// Why intrinsics at all: the branchless `n += keep` form was tried first, and
+// icpx 2025.1 did not recognise it as a compress -- no vcompress in the object
+// and 17% MORE instructions than the branchy original. Check that a build got
+// the vector path with
+//   objdump -d bin/GOMC_CPU_GEMC | grep -c vcompress
+//
+// Portability: only AVX-512F and AVX-512VL are used, with nothing
+// vendor-specific, so the vector path runs on any CPU with those (Intel
+// Skylake-SP and later Xeons, AMD Zen 4 and Zen 5). Note that the memory form
+// of vcompress (what *_mask_compressstoreu_* compiles to) is slow on Zen 4;
+// if that ever shows up in a profile, this is the one function to change.
+//
+namespace {
+
+enum class SurvivorForm { Values, Indices };
+
+struct SurvivorCuts {
+  double box;          // survive if distSq <  box (the cell-list cutoff)
+  double vdw;          // vdW list if distSq <= vdw
+  double coul;         // Coulomb list if distSq <= coul
+  double low;          // overlap if distSq < low (CheckOverlap only)
+  double tabLo, tabHi; // real-space table window, [tabLo, tabHi)
+};
+
+// Inputs for one chunk, all chunk-relative: element k is candidate k.
+struct SurvivorInput {
+  const double *distSq;
+  const int *mol;
+  const int *kind;  // Values form only
+  const double *q;  // Values form with HasCharge only
+};
+
+// Where the lists go. Pointers a given form does not write may be null.
+struct SurvivorLists {
+  double *vDistSq;
+  int *vKind, *vMol; // vMol only when storeMol
+  int *vIdx;         // Indices form
+  double *cDistSq, *cQ;
+  int *cKind, *cMol; // only when storeMol
+  int *cIdx;         // Indices form
+};
+
+struct SurvivorCounts {
+  int nv;      // vdW list length
+  int nc;      // Coulomb list length (0 unless HasCharge)
+  bool tabBad; // a Coulomb survivor is outside the table window
+  bool over;   // a survivor is inside cut.low (CheckOverlap only)
+};
+
+template <SurvivorForm Form, bool HasCharge, bool SkipSameMol,
+          bool CheckOverlap>
+inline SurvivorCounts CompactSurvivors(const SurvivorInput &in, const int m,
+                                       const int currMol, const bool storeMol,
+                                       const SurvivorCuts &cut,
+                                       const SurvivorLists &out) {
+  constexpr bool Values = (Form == SurvivorForm::Values);
+  int nv = 0, nc = 0;
+  bool tabBad = false, over = false;
+  int k = 0;
+
+#ifdef GOMC_HAVE_COMPRESS
+  {
+    const __m512d vRCut = _mm512_set1_pd(cut.box);
+    const __m512d vRCutV = _mm512_set1_pd(cut.vdw);
+    const __m512d vRCutC = _mm512_set1_pd(cut.coul);
+    const __m512d vRLow = _mm512_set1_pd(cut.low);
+    const __m512d vTabLo = _mm512_set1_pd(cut.tabLo);
+    const __m512d vTabHi = _mm512_set1_pd(cut.tabHi);
+    const __m256i vCurrMol = _mm256_set1_epi32(currMol);
+    const __m256i vIota = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
+    __mmask8 tabMask = 0, overMask = 0;
+
+    for (; k + 8 <= m; k += 8) {
+      const __m512d d = _mm512_loadu_pd(in.distSq + k);
+      const __m256i mol = _mm256_loadu_si256((const __m256i *)(in.mol + k));
+      // Values form: the partners' kinds. Indices form: the offsets k..k+7.
+      const __m256i kind =
+          Values ? _mm256_loadu_si256((const __m256i *)(in.kind + k))
+                 : _mm256_setzero_si256();
+      const __m256i kv = Values
+                             ? _mm256_setzero_si256()
+                             : _mm256_add_epi32(_mm256_set1_epi32(k), vIota);
+
+      __mmask8 keep = _mm512_cmp_pd_mask(d, vRCut, _CMP_LT_OQ);
+      if constexpr (SkipSameMol)
+        keep &= _mm256_cmpneq_epi32_mask(mol, vCurrMol);
+      if constexpr (CheckOverlap)
+        overMask |= keep & _mm512_cmp_pd_mask(d, vRLow, _CMP_LT_OQ);
+
+      const __mmask8 keepV = keep & _mm512_cmp_pd_mask(d, vRCutV, _CMP_LE_OQ);
+      if constexpr (Values) {
+        _mm512_mask_compressstoreu_pd(out.vDistSq + nv, keepV, d);
+        _mm256_mask_compressstoreu_epi32(out.vKind + nv, keepV, kind);
+        if (storeMol)
+          _mm256_mask_compressstoreu_epi32(out.vMol + nv, keepV, mol);
+      } else {
+        _mm256_mask_compressstoreu_epi32(out.vIdx + nv, keepV, kv);
+      }
+      nv += _mm_popcnt_u32((unsigned)keepV);
+
+      if constexpr (HasCharge) {
+        const __mmask8 keepC =
+            keep & _mm512_cmp_pd_mask(d, vRCutC, _CMP_LE_OQ);
+        if constexpr (Values) {
+          _mm512_mask_compressstoreu_pd(out.cDistSq + nc, keepC, d);
+          _mm512_mask_compressstoreu_pd(out.cQ + nc, keepC,
+                                        _mm512_loadu_pd(in.q + k));
+          if (storeMol) {
+            _mm256_mask_compressstoreu_epi32(out.cKind + nc, keepC, kind);
+            _mm256_mask_compressstoreu_epi32(out.cMol + nc, keepC, mol);
+          }
+        } else {
+          _mm256_mask_compressstoreu_epi32(out.cIdx + nc, keepC, kv);
+        }
+        tabMask |= keepC & ~(_mm512_cmp_pd_mask(d, vTabLo, _CMP_GE_OQ) &
+                             _mm512_cmp_pd_mask(d, vTabHi, _CMP_LT_OQ));
+        nc += _mm_popcnt_u32((unsigned)keepC);
+      }
+    }
+    tabBad = (tabMask != 0);
+    over = (overMask != 0);
+  }
+#endif
+
+  // Scalar remainder -- and, without AVX-512, the whole of pass 2.
+  for (; k < m; k++) {
+    if constexpr (SkipSameMol) {
+      if (currMol == in.mol[k])
+        continue;
+    }
+    const double d = in.distSq[k];
+    if (!(cut.box > d))
+      continue;
+    if constexpr (CheckOverlap) {
+      if (d < cut.low)
+        over = true;
+    }
+    if (!(cut.vdw < d)) {
+      if constexpr (Values) {
+        out.vDistSq[nv] = d;
+        out.vKind[nv] = in.kind[k];
+        if (storeMol)
+          out.vMol[nv] = in.mol[k];
+      } else {
+        out.vIdx[nv] = k;
+      }
+      ++nv;
+    }
+    if constexpr (HasCharge) {
+      if (!(cut.coul < d)) {
+        if (!(d >= cut.tabLo && d < cut.tabHi))
+          tabBad = true;
+        if constexpr (Values) {
+          out.cDistSq[nc] = d;
+          out.cQ[nc] = in.q[k];
+          if (storeMol) {
+            out.cKind[nc] = in.kind[k];
+            out.cMol[nc] = in.mol[k];
+          }
+        } else {
+          out.cIdx[nc] = k;
+        }
+        ++nc;
+      }
+    }
+  }
+
+  return {nv, nc, tabBad, over};
+}
+
+} // namespace
+
+//
 //    CalculateEnergy.cpp
 //    Energy Calculation functions for Monte Carlo simulation
 //    Calculates using const references to a particular Simulation's members
@@ -481,104 +716,18 @@ void CalculateEnergy::BoxInterTemplate(
         boxAxes.BoxType::DistSqRange(distSq, xi, yi, zi, pX + base, pY + base,
                                      pZ + base, m, box);
 
-        // ---- pass 2: compact the survivors ----
-        //
-        // The annotate this replaces had 7.84% of the symbol on the cutoff
-        // branch alone -- taken for ~20% of candidates, close to the worst
-        // case for a predictor -- plus 11.35% on the loop control around it.
-        // Compacting first turns that into a mask and lets pass 3 run over a
-        // dense array with no cutoff test at all.
-        //
-        // Compaction preserves order, so pass 3 sees the pairs in the same
-        // sequence as the fused loop did and the sums are bit-for-bit equal.
-        //
-        // Written with intrinsics because the branchless `ns += keep` form
-        // was tried first and icpx 2025.1 did not recognise it: no vcompress
-        // in the object and 17% MORE instructions than the branchy original.
-        // The per-kernel cutoffs are applied here as extra masks. `<=` rather
-        // than `<` so the boundary falls on the same side as the
-        // `rCut < distSq` tests in FFAdapter these replace; a pair exactly at
-        // the cutoff contributes there and must contribute here.
-        // `tabBad` records whether any Coulomb survivor fell outside the
-        // table's window. It is a mask OR rather than a counter on purpose:
-        // the two survivor counters already form a serial
-        // kmovb -> popcnt -> add chain across iterations, and a third would
-        // cost more than the branch it removes.
-        int nc = 0, nv = 0;
-        __mmask8 tabBad = 0;
-        int k = 0;
-#ifdef GOMC_HAVE_COMPRESS
-        {
-          const __m512d vRCut = _mm512_set1_pd(rCutSqBox);
-          const __m512d vRCutV = _mm512_set1_pd(rCutSqVdw);
-          const __m512d vRCutC = _mm512_set1_pd(rCutSqCoul);
-          const __m512d vTabLo = _mm512_set1_pd(tabLo);
-          const __m512d vTabHi = _mm512_set1_pd(tabHi);
-          const __m256i vCurrMol = _mm256_set1_epi32(currMol);
-          for (; k + 8 <= m; k += 8) {
-            const int j = base + k;
-            const __m512d d = _mm512_loadu_pd(distSq + k);
-            const __m256i mol =
-                _mm256_loadu_si256((const __m256i *)(pMol + j));
-            const __m256i kind =
-                _mm256_loadu_si256((const __m256i *)(pKind + j));
-            const __mmask8 keep =
-                _mm512_cmp_pd_mask(d, vRCut, _CMP_LT_OQ) &
-                _mm256_cmpneq_epi32_mask(mol, vCurrMol);
-            const __mmask8 keepV =
-                keep & _mm512_cmp_pd_mask(d, vRCutV, _CMP_LE_OQ);
-            _mm512_mask_compressstoreu_pd(vDistSq + nv, keepV, d);
-            _mm256_mask_compressstoreu_epi32(vKind + nv, keepV, kind);
-            if constexpr (HasLambda)
-              _mm256_mask_compressstoreu_epi32(vMol + nv, keepV, mol);
-            nv += _mm_popcnt_u32((unsigned)keepV);
-            if constexpr (HasCharge) {
-              const __mmask8 keepC =
-                  keep & _mm512_cmp_pd_mask(d, vRCutC, _CMP_LE_OQ);
-              _mm512_mask_compressstoreu_pd(cDistSq + nc, keepC, d);
-              _mm512_mask_compressstoreu_pd(cQ + nc, keepC,
-                                            _mm512_loadu_pd(pQ + j));
-              if constexpr (HasLambda) {
-                _mm256_mask_compressstoreu_epi32(cKind + nc, keepC, kind);
-                _mm256_mask_compressstoreu_epi32(cMol + nc, keepC, mol);
-              }
-              tabBad |= keepC & ~(_mm512_cmp_pd_mask(d, vTabLo, _CMP_GE_OQ) &
-                                  _mm512_cmp_pd_mask(d, vTabHi, _CMP_LT_OQ));
-              tabBad |= keepC & ~(_mm512_cmp_pd_mask(d, vTabLo, _CMP_GE_OQ) &
-                                  _mm512_cmp_pd_mask(d, vTabHi, _CMP_LT_OQ));
-              nc += _mm_popcnt_u32((unsigned)keepC);
-            }
-          }
-        }
-#endif
-        for (; k < m; k++) {
-          const int j = base + k;
-          if (currMol == pMol[j])
-            continue;
-          const double d = distSq[k];
-          if (!(rCutSqBox > d))
-            continue;
-          if (!(rCutSqVdw < d)) {
-            vDistSq[nv] = d;
-            vKind[nv] = pKind[j];
-            if constexpr (HasLambda)
-              vMol[nv] = pMol[j];
-            ++nv;
-          }
-          if constexpr (HasCharge) {
-            if (!(rCutSqCoul < d)) {
-              if (!(d >= tabLo && d < tabHi))
-                tabBad = 1;
-              cDistSq[nc] = d;
-              cQ[nc] = pQ[j];
-              if constexpr (HasLambda) {
-                cKind[nc] = pKind[j];
-                cMol[nc] = pMol[j];
-              }
-              ++nc;
-            }
-          }
-        }
+        // ---- pass 2: compact the survivors; see CompactSurvivors ----
+        const SurvivorCounts surv =
+            CompactSurvivors<SurvivorForm::Values, HasCharge,
+                             /*SkipSameMol=*/true, /*CheckOverlap=*/false>(
+                {distSq, pMol + base, pKind + base, pQ + base}, m, currMol,
+                /*storeMol=*/HasLambda,
+                {rCutSqBox, rCutSqVdw, rCutSqCoul, 0.0, tabLo, tabHi},
+                {vDistSq, vKind, vMol, nullptr, cDistSq, cQ, cKind, cMol,
+                 nullptr});
+        const int nv = surv.nv;
+        [[maybe_unused]] const int nc = surv.nc;
+        [[maybe_unused]] const bool tabBad = surv.tabBad;
 
         // ---- pass 3: one dense run per kernel, no cutoff test ----
         //
@@ -733,93 +882,24 @@ void CalculateEnergy::BoxInterTemplate(
         boxAxes.BoxType::DistSqRange(distSq, xi, yi, zi, ordX + base,
                                      ordY + base, ordZ + base, m, box);
 
-        // ---- pass 2: compact the survivors ----
+        // ---- pass 2: compact the survivors; see CompactSurvivors ----
         //
-        // Same transform as the whole-box path above, and for the same reason;
-        // see the comment there. Two things differ here and are worth watching
-        // when this is measured: the ranges are per-cell, so they are shorter
-        // than 256 and the 8-wide compress has a larger scalar tail; but only
-        // ~11% of candidates survive at a 5^3 grid against ~20% in the
-        // degenerate case, so proportionally more of the branchy scan goes
-        // away.
-        // The per-kernel cutoffs are applied as extra masks; `<=` matches the
-        // boundary of the `rCut < distSq` tests in FFAdapter they replace.
-        // `tabBad` records whether any Coulomb survivor fell outside the
-        // table's window. It is a mask OR rather than a counter on purpose:
-        // the two survivor counters already form a serial
-        // kmovb -> popcnt -> add chain across iterations, and a third would
-        // cost more than the branch it removes.
-        int nc = 0, nv = 0;
-        __mmask8 tabBad = 0;
-        int k = 0;
-#ifdef GOMC_HAVE_COMPRESS
-        {
-          const __m512d vRCut = _mm512_set1_pd(rCutSqBox);
-          const __m512d vRCutV = _mm512_set1_pd(rCutSqVdw);
-          const __m512d vRCutC = _mm512_set1_pd(rCutSqCoul);
-          const __m512d vTabLo = _mm512_set1_pd(tabLo);
-          const __m512d vTabHi = _mm512_set1_pd(tabHi);
-          const __m256i vCurrMol = _mm256_set1_epi32(currMol);
-          for (; k + 8 <= m; k += 8) {
-            const int j = base + k;
-            const __m512d d = _mm512_loadu_pd(distSq + k);
-            const __m256i mol =
-                _mm256_loadu_si256((const __m256i *)(ordMol + j));
-            const __m256i kind =
-                _mm256_loadu_si256((const __m256i *)(ordKind + j));
-            const __mmask8 keep =
-                _mm512_cmp_pd_mask(d, vRCut, _CMP_LT_OQ) &
-                _mm256_cmpneq_epi32_mask(mol, vCurrMol);
-            const __mmask8 keepV =
-                keep & _mm512_cmp_pd_mask(d, vRCutV, _CMP_LE_OQ);
-            _mm512_mask_compressstoreu_pd(vDistSq + nv, keepV, d);
-            _mm256_mask_compressstoreu_epi32(vKind + nv, keepV, kind);
-            if constexpr (HasLambda)
-              _mm256_mask_compressstoreu_epi32(vMol + nv, keepV, mol);
-            nv += _mm_popcnt_u32((unsigned)keepV);
-            if constexpr (HasCharge) {
-              const __mmask8 keepC =
-                  keep & _mm512_cmp_pd_mask(d, vRCutC, _CMP_LE_OQ);
-              _mm512_mask_compressstoreu_pd(cDistSq + nc, keepC, d);
-              _mm512_mask_compressstoreu_pd(cQ + nc, keepC,
-                                            _mm512_loadu_pd(ordQ + j));
-              if constexpr (HasLambda) {
-                _mm256_mask_compressstoreu_epi32(cKind + nc, keepC, kind);
-                _mm256_mask_compressstoreu_epi32(cMol + nc, keepC, mol);
-              }
-              nc += _mm_popcnt_u32((unsigned)keepC);
-            }
-          }
-        }
-#endif
-        for (; k < m; k++) {
-          const int j = base + k;
-          if (currMol == ordMol[j])
-            continue;
-          const double d = distSq[k];
-          if (!(rCutSqBox > d))
-            continue;
-          if (!(rCutSqVdw < d)) {
-            vDistSq[nv] = d;
-            vKind[nv] = ordKind[j];
-            if constexpr (HasLambda)
-              vMol[nv] = ordMol[j];
-            ++nv;
-          }
-          if constexpr (HasCharge) {
-            if (!(rCutSqCoul < d)) {
-              if (!(d >= tabLo && d < tabHi))
-                tabBad = 1;
-              cDistSq[nc] = d;
-              cQ[nc] = ordQ[j];
-              if constexpr (HasLambda) {
-                cKind[nc] = ordKind[j];
-                cMol[nc] = ordMol[j];
-              }
-              ++nc;
-            }
-          }
-        }
+        // Worth watching when this is measured: the ranges are per-cell, so
+        // they are shorter than 256 and the 8-wide compress has a larger
+        // scalar tail; but only ~11% of candidates survive at a 5^3 grid
+        // against ~20% in the whole-box case, so proportionally more of the
+        // branchy scan goes away.
+        const SurvivorCounts surv =
+            CompactSurvivors<SurvivorForm::Values, HasCharge,
+                             /*SkipSameMol=*/true, /*CheckOverlap=*/false>(
+                {distSq, ordMol + base, ordKind + base, ordQ + base}, m,
+                currMol, /*storeMol=*/HasLambda,
+                {rCutSqBox, rCutSqVdw, rCutSqCoul, 0.0, tabLo, tabHi},
+                {vDistSq, vKind, vMol, nullptr, cDistSq, cQ, cKind, cMol,
+                 nullptr});
+        const int nv = surv.nv;
+        [[maybe_unused]] const int nc = surv.nc;
+        [[maybe_unused]] const bool tabBad = surv.tabBad;
 
 #ifdef GOMC_PAIR_STATS
         // Atomics, not a reduction: this build is for counting, not timing,
@@ -1074,67 +1154,19 @@ void CalculateEnergy::BoxForceTemplate(
                                       ordX + base, ordY + base, ordZ + base, m,
                                       box);
 
-        // ---- pass 2: compact the survivors, per kernel ----
-        //
-        // Same masks as BoxInterTemplate: the box cutoff and the
-        // same-molecule test, then each kernel's own cutoff as an extra mask,
-        // `<=` to match the `rCut < distSq` boundary in FFAdapter. tabBad
-        // records whether any Coulomb survivor fell outside the table window.
-        //
-        int nc = 0, nv = 0;
-        __mmask8 tabBad = 0;
-        int k = 0;
-#ifdef GOMC_HAVE_COMPRESS
-        {
-          const __m512d vRCut = _mm512_set1_pd(rCutSqBox);
-          const __m512d vRCutV = _mm512_set1_pd(rCutSqVdw);
-          const __m512d vRCutC = _mm512_set1_pd(rCutSqCoul);
-          const __m512d vTabLo = _mm512_set1_pd(tabLo);
-          const __m512d vTabHi = _mm512_set1_pd(tabHi);
-          const __m256i vCurrMol = _mm256_set1_epi32(currMol);
-          const __m256i vIota = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
-          for (; k + 8 <= m; k += 8) {
-            const int j = base + k;
-            const __m512d d = _mm512_loadu_pd(distSq + k);
-            const __m256i mol =
-                _mm256_loadu_si256((const __m256i *)(ordMol + j));
-            const __m256i kv =
-                _mm256_add_epi32(_mm256_set1_epi32(k), vIota);
-            const __mmask8 keep =
-                _mm512_cmp_pd_mask(d, vRCut, _CMP_LT_OQ) &
-                _mm256_cmpneq_epi32_mask(mol, vCurrMol);
-            const __mmask8 keepV =
-                keep & _mm512_cmp_pd_mask(d, vRCutV, _CMP_LE_OQ);
-            _mm256_mask_compressstoreu_epi32(vIdx + nv, keepV, kv);
-            nv += _mm_popcnt_u32((unsigned)keepV);
-            if constexpr (HasCharge) {
-              const __mmask8 keepC =
-                  keep & _mm512_cmp_pd_mask(d, vRCutC, _CMP_LE_OQ);
-              _mm256_mask_compressstoreu_epi32(cIdx + nc, keepC, kv);
-              tabBad |= keepC & ~(_mm512_cmp_pd_mask(d, vTabLo, _CMP_GE_OQ) &
-                                  _mm512_cmp_pd_mask(d, vTabHi, _CMP_LT_OQ));
-              nc += _mm_popcnt_u32((unsigned)keepC);
-            }
-          }
-        }
-#endif
-        for (; k < m; k++) {
-          const int j = base + k;
-          if (currMol == ordMol[j])
-            continue;
-          const double d = distSq[k];
-          if (!(rCutSqBox > d))
-            continue;
-          if (!(rCutSqVdw < d))
-            vIdx[nv++] = k;
-          if constexpr (HasCharge) {
-            if (!(rCutSqCoul < d)) {
-              if (!(d >= tabLo && d < tabHi))
-                tabBad = 1;
-              cIdx[nc++] = k;
-            }
-          }
-        }
+        // ---- pass 2: compact the survivors as offsets; see
+        // CompactSurvivors ----
+        const SurvivorCounts surv =
+            CompactSurvivors<SurvivorForm::Indices, HasCharge,
+                             /*SkipSameMol=*/true, /*CheckOverlap=*/false>(
+                {distSq, ordMol + base, nullptr, nullptr}, m, currMol,
+                /*storeMol=*/false,
+                {rCutSqBox, rCutSqVdw, rCutSqCoul, 0.0, tabLo, tabHi},
+                {nullptr, nullptr, nullptr, vIdx, nullptr, nullptr, nullptr,
+                 nullptr, cIdx});
+        const int nv = surv.nv;
+        [[maybe_unused]] const int nc = surv.nc;
+        [[maybe_unused]] const bool tabBad = surv.tabBad;
 
         // ---- pass 3: one dense run per kernel, no cutoff test ----
         //
@@ -1827,92 +1859,24 @@ void CalculateEnergy::ParticleInterTemplate(const FFType &ff, double *en,
         boxAxes.BoxType::DistSqRange(distSq, xi, yi, zi, pX + base, pY + base,
                                      pZ + base, m, box);
 
-        // ---- pass 2: compact the survivors ----
+        // ---- pass 2: compact the survivors; see CompactSurvivors ----
         //
-        // As in BoxInterTemplate. Simpler here: the moving molecule was taken
-        // out of the cell list before this call, so there is no same-molecule
-        // test to fold into the mask -- only the cutoff. Survival is ~20%,
-        // which is the regime where this pays; see the note on the cell path
-        // about why it does not at ~11%.
-        // The overlap test moves in here too. `dsq < rCutLowSq` was a branch
-        // on every surviving pair in pass 3; as a mask it costs one compare
-        // per eight candidates and an OR. rCutLowSq is far inside rCutSq, so
-        // any overlapping pair is on the vdW list and nothing is missed.
-        int nc = 0, nv = 0;
-        __mmask8 tabBad = 0;
-        int k = 0;
-#ifdef GOMC_HAVE_COMPRESS
-        {
-          const __m512d vRCut = _mm512_set1_pd(rCutSqBox);
-          const __m512d vRCutV = _mm512_set1_pd(rCutSqVdw);
-          const __m512d vRCutC = _mm512_set1_pd(rCutSqCoul);
-          const __m512d vRLow = _mm512_set1_pd(rCutLowSq);
-          const __m512d vTabLo = _mm512_set1_pd(tabLo);
-          const __m512d vTabHi = _mm512_set1_pd(tabHi);
-          __mmask8 overMask = 0;
-          for (; k + 8 <= m; k += 8) {
-            const int j = base + k;
-            const __m512d d = _mm512_loadu_pd(distSq + k);
-            const __m256i kind =
-                _mm256_loadu_si256((const __m256i *)(pKind + j));
-            const __m256i mol =
-                _mm256_loadu_si256((const __m256i *)(pMol + j));
-            const __mmask8 keep = _mm512_cmp_pd_mask(d, vRCut, _CMP_LT_OQ);
-            overMask |= keep & _mm512_cmp_pd_mask(d, vRLow, _CMP_LT_OQ);
-            const __mmask8 keepV =
-                keep & _mm512_cmp_pd_mask(d, vRCutV, _CMP_LE_OQ);
-            _mm512_mask_compressstoreu_pd(vDistSq + nv, keepV, d);
-            _mm256_mask_compressstoreu_epi32(vKind + nv, keepV, kind);
-            if (hasFraction)
-              _mm256_mask_compressstoreu_epi32(vMol + nv, keepV, mol);
-            nv += _mm_popcnt_u32((unsigned)keepV);
-            if constexpr (HasCharge) {
-              const __mmask8 keepC =
-                  keep & _mm512_cmp_pd_mask(d, vRCutC, _CMP_LE_OQ);
-              _mm512_mask_compressstoreu_pd(cDistSq + nc, keepC, d);
-              _mm512_mask_compressstoreu_pd(cQ + nc, keepC,
-                                            _mm512_loadu_pd(pQ + j));
-              if (hasFraction) {
-                _mm256_mask_compressstoreu_epi32(cKind + nc, keepC, kind);
-                _mm256_mask_compressstoreu_epi32(cMol + nc, keepC, mol);
-              }
-              tabBad |= keepC & ~(_mm512_cmp_pd_mask(d, vTabLo, _CMP_GE_OQ) &
-                                  _mm512_cmp_pd_mask(d, vTabHi, _CMP_LT_OQ));
-              nc += _mm_popcnt_u32((unsigned)keepC);
-            }
-          }
-          if (overMask)
-            over = true;
-        }
-#endif
-        for (; k < m; k++) {
-          const double d = distSq[k];
-          if (!(rCutSqBox > d))
-            continue;
-          const int j = base + k;
-          if (d < rCutLowSq)
-            over = true;
-          if (!(rCutSqVdw < d)) {
-            vDistSq[nv] = d;
-            vKind[nv] = pKind[j];
-            if (hasFraction)
-              vMol[nv] = pMol[j];
-            ++nv;
-          }
-          if constexpr (HasCharge) {
-            if (!(rCutSqCoul < d)) {
-              cDistSq[nc] = d;
-              cQ[nc] = pQ[j];
-              if (hasFraction) {
-                cKind[nc] = pKind[j];
-                cMol[nc] = pMol[j];
-              }
-              if (!(d >= tabLo && d < tabHi))
-                tabBad = 1;
-              ++nc;
-            }
-          }
-        }
+        // The moving molecule was taken out of the cell list before this
+        // call, so there is no same-molecule test, and the overlap test
+        // (distSq < rCutLowSq) is folded into the scan instead.
+        const SurvivorCounts surv =
+            CompactSurvivors<SurvivorForm::Values, HasCharge,
+                             /*SkipSameMol=*/false, /*CheckOverlap=*/true>(
+                {distSq, pMol + base, pKind + base, pQ + base}, m,
+                /*currMol=*/-1, /*storeMol=*/hasFraction,
+                {rCutSqBox, rCutSqVdw, rCutSqCoul, rCutLowSq, tabLo, tabHi},
+                {vDistSq, vKind, vMol, nullptr, cDistSq, cQ, cKind, cMol,
+                 nullptr});
+        const int nv = surv.nv;
+        [[maybe_unused]] const int nc = surv.nc;
+        [[maybe_unused]] const bool tabBad = surv.tabBad;
+        if (surv.over)
+          over = true;
 
         // ---- pass 3: one dense run per kernel, no cutoff test ----
         //
