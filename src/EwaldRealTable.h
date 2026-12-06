@@ -10,7 +10,6 @@ along with this program, also can be found at
 
 #include "BasicTypes.h"
 #include "EnsemblePreprocessor.h"
-#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <vector>

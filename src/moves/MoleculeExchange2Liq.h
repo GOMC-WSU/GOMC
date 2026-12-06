@@ -11,7 +11,6 @@ A copy of the MIT License can be found in License.txt with this program or at
 #include "GeomLib.h"
 #include "MoleculeExchange1.h"
 #include "TrialMol.h"
-#include <cmath>
 
 using std::vector;
 using namespace geom;

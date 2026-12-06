@@ -19,7 +19,6 @@ uses n=12, so a fast path that is wrong only for n != 12 passes the rest of
 the suite unnoticed.
 *******************************************************************************/
 
-#include <cmath>
 #include <gtest/gtest.h>
 
 #include "FFParticle.h"

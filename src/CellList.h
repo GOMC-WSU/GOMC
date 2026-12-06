@@ -7,7 +7,6 @@ A copy of the MIT License can be found in License.txt with this program or at
 #define CELLLIST_H
 #include <algorithm>
 #include <cassert>
-#include <cmath>
 #include <iostream>
 #include <vector>
 

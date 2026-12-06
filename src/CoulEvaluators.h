@@ -11,7 +11,6 @@ along with this program, also can be found at
 #include "BasicTypes.h"
 #include "EwaldRealTable.h"
 #include "MiePotential.h" // GOMC_HOSTDEV
-#include <cmath>
 
 //
 // Real-space electrostatics.

@@ -11,7 +11,6 @@ along with this program, also can be found at
 #include "BasicTypes.h"
 #include "NumLib.h"
 #include <algorithm>
-#include <cmath>
 
 //
 // The Mie repulsive/attractive terms, in one place.

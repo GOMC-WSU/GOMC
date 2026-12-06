@@ -10,7 +10,6 @@ real-space sum is already truncated at ~`tolerance` relative error. Interpolatio
 error is required to sit well below that.
 *******************************************************************************/
 
-#include <cmath>
 #include <gtest/gtest.h>
 
 #include "EwaldRealTable.h"

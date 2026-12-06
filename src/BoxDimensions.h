@@ -7,7 +7,6 @@ A copy of the MIT License can be found in License.txt with this program or at
 #define BOX_DIMENSIONS_H
 
 #include <cassert>
-#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 

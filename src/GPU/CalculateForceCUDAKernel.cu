@@ -1252,7 +1252,7 @@ __device__ double CalcVirSwitchMartiniGPU(double distSq, int index,
                                           double gpu_sigmaSq, double *gpu_n,
                                           double *gpu_epsilon_Cn,
                                           double gpu_rCut, double gpu_rOn) {
-  double r_1 = rsqrt(distSq);
+  double r_1 = 1.0 / sqrt(distSq);
   // 1/r^8, matching ff::MartiniEval::Virial. This read
   // `distSq * distSq * distSq * distSq` -- r^8 -- which made the attractive
   // part of the Martini virial wrong by r^16; see VdwEvaluators.h.

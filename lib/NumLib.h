@@ -19,7 +19,6 @@ A copy of the MIT License can be found in License.txt with this program or at
 #define SMALL_WEIGHT 1.0e-38
 #endif
 
-#include <cmath>
 
 namespace num {
 
@@ -330,7 +329,6 @@ inline double Zbrent(Exp6Fun *func, float x1, float x2, float tol) {
 
   return 0.0; // Never get here.
 }
-
 
 } // namespace num
 

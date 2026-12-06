@@ -10,7 +10,6 @@ along with this program, also can be found at
 
 #include "BasicTypes.h"
 #include "MiePotential.h"
-#include <cmath>
 
 //
 // van der Waals pair energy, as composable evaluators instead of a class

@@ -37,7 +37,6 @@ A copy of the MIT License can be found in License.txt with this program or at
 #include "gtest/gtest.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <fstream>
 #include <string>

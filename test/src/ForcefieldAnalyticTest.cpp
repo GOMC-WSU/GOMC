@@ -16,7 +16,6 @@ because some are produced by root-finding at Init time. What is pinned here is
 the *energy expression*, which is what a refactor moves.
 *******************************************************************************/
 
-#include <cmath>
 #include <gtest/gtest.h>
 
 #include "FFExp6.h"

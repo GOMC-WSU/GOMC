@@ -1,6 +1,5 @@
 /*******************************************************************************
-GPU OPTIMIZED MONTE CARLO (GOMC) 2.80
-Copyright (C) 2022 GOMC Group
+GPU OPTIMIZED MONTE CARLO (GOMC) Copyright (C) GOMC Group
 A copy of the MIT License can be found in License.txt
 along with this program, also can be found at
 <https://opensource.org/licenses/MIT>.

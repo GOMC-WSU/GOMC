@@ -117,7 +117,7 @@ void Forcefield::InitBasicVals(config_setup::SystemVals const &val,
   if (ewald && val.elect.tabulateRealSpace) {
     realTable.Init(alpha, rCutCoulombSq, rCutLowSq);
   } else if (ewald) {
-    printf("%-40s %-s \n", "Info: Tabulated Ewald real space", "Inactive");
+    printf("%-40s %-s\n", "Info: Tabulated Ewald real space", "Inactive");
   }
 
   vdwGeometricSigma = val.ff.vdwGeometricSigma;

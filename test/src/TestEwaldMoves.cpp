@@ -8,7 +8,6 @@
 #include "cbmc/TrialMol.h"
 #include "gtest/gtest.h"
 #include <algorithm>
-#include <cmath>
 #include <cstdio>
 #include <iomanip>
 #include <iostream>
