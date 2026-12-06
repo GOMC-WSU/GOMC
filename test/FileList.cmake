@@ -8,6 +8,7 @@ set(TestSources
     test/src/CheckpointTest.cpp
     test/src/MieExponentTest.cpp
     test/src/EwaldRealTableTest.cpp
+    test/src/EwaldTableFloorTest.cpp
     test/src/ForcefieldAnalyticTest.cpp
     test/src/TestEwaldMoves.cpp
     test/src/TestMultiBoxEwald.cpp

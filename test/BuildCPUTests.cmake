@@ -26,6 +26,16 @@ function(add_ensemble_test name ENSEMBLE_ID ENSEMBLE_LABEL)
 
     set_target_properties(${name} PROPERTIES COMPILE_FLAGS "${flags}")
 
+    # Same optimisation, floating-point and -march flags as the GOMC_CPU_*
+    # binaries (CMake/GOMCCPUSetup.cmake). Without them the tests build for
+    # baseline x86-64 and never reach code behind an ISA guard -- e.g. the
+    # AVX-512 pass-2 compaction in CalculateEnergy.cpp -- and they run
+    # under a different fp model from the one that ships.
+    target_compile_options(${name}
+       PUBLIC $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_COMP_FLAGS}>)
+    target_link_options(${name}
+       PUBLIC $<$<LINK_LANGUAGE:CXX>:${CMAKE_LINK_FLAGS}>)
+
     add_test(NAME BasicTypesTest_${ENSEMBLE_LABEL}
              COMMAND ${name} --gtest_filter=BasicTypesTest.*)
     add_test(NAME MolLookupTest_${ENSEMBLE_LABEL}
@@ -38,6 +48,11 @@ function(add_ensemble_test name ENSEMBLE_ID ENSEMBLE_LABEL)
              COMMAND ${name} --gtest_filter=ForcefieldAnalyticTest.*)
     add_test(NAME EwaldMovesTest_${ENSEMBLE_LABEL}
              COMMAND ${name} --gtest_filter=EwaldMovesTest.*)
+
+    if(${ENSEMBLE_ID} EQUAL 1)
+        add_test(NAME EwaldTableFloorTest_${ENSEMBLE_LABEL}
+                 COMMAND ${name} --gtest_filter=*EwaldTableFloorTest.*)
+    endif()
 
     if(${ENSEMBLE_ID} EQUAL 2 OR ${ENSEMBLE_ID} EQUAL 3)
         add_test(NAME EwaldMultiBoxTest_${ENSEMBLE_LABEL}
