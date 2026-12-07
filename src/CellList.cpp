@@ -18,7 +18,7 @@ const int CellList::END_CELL;
 
 CellList::CellList(Forcefield &forcefield, const Molecules &mols,
                    BoxDimensions &dims)
-    : mols(mols), dimensions(dims), ff(forcefield) {
+    : mols(mols), dimensions(&dims), ff(forcefield) {
   isBuilt = false;
   for (uint b = 0; b < BOX_TOTAL; b++) {
     edgeCells[b][0] = edgeCells[b][1] = edgeCells[b][2] = 0;
@@ -50,7 +50,7 @@ void CellList::Init() { SetCutoff(); }
 
 void CellList::SetCutoff() {
   for (uint b = 0; b < BOX_TOTAL; b++) {
-    cutoff[b] = dimensions.rCut[b];
+    cutoff[b] = dimensions->rCut[b];
   }
 }
 
@@ -114,7 +114,7 @@ void CellList::AddMol(const int molIndex, const int box, const XYZArray &pos) {
     if (cell >= static_cast<int>(head[box].size())) {
       std::cout << "CellList.cpp:129: box " << box
                 << ", pos out of cell: " << pos[p] << std::endl;
-      std::cout << "AxisDimensions: " << dimensions.GetAxis(box) << std::endl;
+      std::cout << "AxisDimensions: " << dimensions->GetAxis(box) << std::endl;
     }
 #endif
     // Make the current head index the index the new head points at.
@@ -213,7 +213,7 @@ void CellList::RebuildNeighbors(const uint b) {
 
 void CellList::GridAll(BoxDimensions &dims, const XYZArray &pos,
                        const MoleculeLookup &lookup) {
-  dimensions = dims;
+  dimensions = &dims;
   list.resize(pos.Count());
   ResizeGrid(dims);
   for (int b = 0; b < BOX_TOTAL; ++b) {
@@ -232,7 +232,7 @@ void CellList::GridAll(BoxDimensions &dims, const XYZArray &pos,
 
 void CellList::GridBox(BoxDimensions &dims, const XYZArray &pos,
                        const MoleculeLookup &lookup, const uint b) {
-  dimensions = dims;
+  dimensions = &dims;
   list.resize(pos.Count());
   ResizeGridBox(dims, b);
   head[b].assign(edgeCells[b][0] * edgeCells[b][1] * edgeCells[b][2], END_CELL);
