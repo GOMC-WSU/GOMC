@@ -248,12 +248,12 @@ inline SurvivorCounts CompactSurvivors(const SurvivorInput &in, const int m,
       const __m512d d = _mm512_loadu_pd(in.distSq + k);
       const __m256i mol = _mm256_loadu_si256((const __m256i *)(in.mol + k));
       // Values form: the partners' kinds. Indices form: the offsets k..k+7.
-      const __m256i kind =
-          Values ? _mm256_loadu_si256((const __m256i *)(in.kind + k))
-                 : _mm256_setzero_si256();
-      const __m256i kv = Values
-                             ? _mm256_setzero_si256()
-                             : _mm256_add_epi32(_mm256_set1_epi32(k), vIota);
+      __m256i kind = _mm256_setzero_si256();
+      __m256i kv = _mm256_setzero_si256();
+      if constexpr (Values)
+        kind = _mm256_loadu_si256((const __m256i *)(in.kind + k));
+      else
+        kv = _mm256_add_epi32(_mm256_set1_epi32(k), vIota);
 
       __mmask8 keep = _mm512_cmp_pd_mask(d, vRCut, _CMP_LT_OQ);
       if constexpr (SkipSameMol)
