@@ -162,7 +162,8 @@ void System::InitOver(Setup &set, Molecules &molRef) {
 }
 
 void System::InitMoves(Setup const &set) {
-  moves[mv::DISPLACE] = set.config.sys.moves.displace > 0.0 ?
+  moves[mv::DISPLACE] = (set.config.sys.moves.displace > 0.0 ||
+      set.config.sys.moves.neMolTransfer > 0.0) ?
       new Translate(*this, statV) : nullptr;
   moves[mv::MULTIPARTICLE] = set.config.sys.moves.multiParticle > 0.0 ?
       new MultiParticle(*this, statV) : nullptr;
@@ -172,7 +173,8 @@ void System::InitMoves(Setup const &set) {
       new Rotate(*this, statV) : nullptr;
   moves[mv::INTRA_SWAP] = set.config.sys.moves.intraSwap > 0.0 ?
       new IntraSwap(*this, statV) : nullptr;
-  moves[mv::REGROWTH] = set.config.sys.moves.regrowth > 0.0 ?
+  moves[mv::REGROWTH] = (set.config.sys.moves.regrowth > 0.0 ||
+      set.config.sys.moves.neMolTransfer > 0.0) ?
       new Regrowth(*this, statV) : nullptr;
   moves[mv::CRANKSHAFT] = set.config.sys.moves.crankShaft > 0.0 ?
       new CrankShaft(*this, statV) : nullptr;
