@@ -7,6 +7,7 @@ A copy of the MIT License can be found in License.txt with this program or at
 // Setup partner classes
 #include "FFExp6.h"
 #include "FFShift.h"
+#include "FFVdwStd.h"
 #include "FFSwitch.h"
 #include "FFSwitchMartini.h"
 #include "FFTabulated.h"
@@ -109,6 +110,16 @@ void Forcefield::InitBasicVals(config_setup::SystemVals const &val,
     recip_rcut_Sq[b] = recip_rcut[b] * recip_rcut[b];
   }
 
+  // alpha and the Coulomb cutoff are fixed for the run, so the real-space
+  // kernels can be tabulated once here. Boxes whose Coulomb cutoff makes the
+  // table too large to stay cache-resident keep the standard erfc; see
+  // EwaldRealTable::MaxCutoff.
+  if (ewald && val.elect.tabulateRealSpace) {
+    realTable.Init(alpha, rCutCoulombSq, rCutLowSq);
+  } else if (ewald) {
+    printf("%-40s %-s\n", "Info: Tabulated Ewald real space", "Inactive");
+  }
+
   vdwGeometricSigma = val.ff.vdwGeometricSigma;
   isMartini = ffKind.isMARTINI;
   exp6 = (vdwKind == val.ff.VDW_EXP6_KIND);
@@ -119,7 +130,7 @@ void Forcefield::InitBasicVals(config_setup::SystemVals const &val,
 #endif
 
   if (vdwKind == val.ff.VDW_STD_KIND)
-    particles = new FFParticle(*this);
+    particles = new FF_VDW_STD(*this);
   else if (vdwKind == val.ff.VDW_EXP6_KIND)
     particles = new FF_EXP6(*this);
   else if (vdwKind == val.ff.VDW_SHIFT_KIND)

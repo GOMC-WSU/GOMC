@@ -59,9 +59,9 @@ public:
 
   // Vector btwn two points, accounting for PBC, on an individual axis
   virtual XYZ MinImage(XYZ rawVec, const uint b) const {
-    rawVec.x = MinImageSigned(rawVec.x, axis.x[b], halfAx.x[b]);
-    rawVec.y = MinImageSigned(rawVec.y, axis.y[b], halfAx.y[b]);
-    rawVec.z = MinImageSigned(rawVec.z, axis.z[b], halfAx.z[b]);
+    rawVec.x = MinImageSigned(rawVec.x, axis.x[b]);
+    rawVec.y = MinImageSigned(rawVec.y, axis.y[b]);
+    rawVec.z = MinImageSigned(rawVec.z, axis.z[b]);
     return rawVec;
   }
 
@@ -132,6 +132,60 @@ public:
     }
     */
 
+  //
+  // distSq for a contiguous run of j atoms against one fixed i position.
+  //
+  // Same arithmetic as InRcut, in the same order, but reading three plain
+  // contiguous arrays instead of an XYZArray through a scattered index. That
+  // is the whole point: MinImageSigned already compiles to branchless selects
+  // (cmpltsd/andpd/andnpd/orpd), so the arithmetic was always vector-shaped --
+  // it ran one lane wide only because every coordinate read was a gather.
+  // Callers pass cell-ordered arrays (CalculateEnergy::BuildCellOrdered).
+  //
+  void DistSqRange(double *__restrict distSq, const double xi, const double yi,
+                   const double zi, const double *__restrict xj,
+                   const double *__restrict yj, const double *__restrict zj,
+                   const int m, const uint b) const {
+    const double axX = axis.x[b], axY = axis.y[b], axZ = axis.z[b];
+    for (int k = 0; k < m; ++k) {
+      double dx = xi - xj[k];
+      double dy = yi - yj[k];
+      double dz = zi - zj[k];
+      dx = MinImageSigned(dx, axX);
+      dy = MinImageSigned(dy, axY);
+      dz = MinImageSigned(dz, axZ);
+      distSq[k] = dx * dx + dy * dy + dz * dz;
+    }
+  }
+
+  // As DistSqRange, but also keeps the minimum-image displacement components.
+  // VirialCalc needs the vector, not just its length, to contract against the
+  // molecule centre-of-mass separation. Writing four streams instead of one
+  // costs 6 KiB more L1-resident scratch per thread and keeps the arithmetic
+  // in one place: recomputing the components for survivors in the scalar pass
+  // would duplicate MinImage, and the orthogonal and non-orthogonal forms
+  // differ.
+  void DistVecRange(double *__restrict distSq, double *__restrict dxOut,
+                    double *__restrict dyOut, double *__restrict dzOut,
+                    const double xi, const double yi, const double zi,
+                    const double *__restrict xj, const double *__restrict yj,
+                    const double *__restrict zj, const int m,
+                    const uint b) const {
+    const double axX = axis.x[b], axY = axis.y[b], axZ = axis.z[b];
+    for (int k = 0; k < m; ++k) {
+      double dx = xi - xj[k];
+      double dy = yi - yj[k];
+      double dz = zi - zj[k];
+      dx = MinImageSigned(dx, axX);
+      dy = MinImageSigned(dy, axY);
+      dz = MinImageSigned(dz, axZ);
+      dxOut[k] = dx;
+      dyOut[k] = dy;
+      dzOut[k] = dz;
+      distSq[k] = dx * dx + dy * dy + dz * dz;
+    }
+  }
+
   // Dist squared, two different coordinate arrays
   void GetDistSq(double &distSq, XYZArray const &arr1, const uint i,
                  XYZArray const &arr2, const uint j, const uint b) const;
@@ -166,12 +220,34 @@ public:
 
   // Dist. btwn two points, accounting for PBC, on an individual axis
   double MinImage(double &raw, const double ax, const double halfAx) const;
-  double MinImageSigned(double raw, double ax, double halfAx) const {
-    if (raw > halfAx)
-      raw -= ax;
-    else if (raw < -halfAx)
-      raw += ax;
-    return raw;
+
+
+  //
+  // Minimum image on one axis: the displacement reduced into (-ax/2, ax/2].
+  //
+  // `raw - ax * rint(raw / ax)` -- three instructions once vectorised
+  // (vmulpd, vrndscalepd, vfnmadd), no masks. The form it replaced did a
+  // conditional subtract and a conditional add, which needs a compare and a
+  // select per direction: six instructions, measured at 14.98% of
+  // BoxInterTemplate against 0.98% for the squared-distance arithmetic it
+  // feeds.
+  //
+  // It is also STRICTLY MORE GENERAL than what it replaces. The old form
+  // applied at most one wrap, so it was correct only for |raw| <= 1.5 * ax and
+  // silently returned an unwrapped value beyond that -- MinImageSigned(2.5*ax)
+  // returned 1.5*ax. rint reduces any magnitude in one step, and only degrades
+  // when raw / ax exceeds what a double can round exactly, around 2^52.
+  //
+  // The reciprocal is formed here rather than divided per element; it is loop
+  // invariant in every caller, so it is hoisted out of the pair loops. A plain
+  // `raw / ax` would compile to a divide per element under -fp-model=precise.
+  //
+  // Results are not bit-for-bit with the old form: both round half to even at
+  // exactly +-ax/2 and agree in exact arithmetic, but 1/ax is itself rounded,
+  // so they can differ by an ulp when raw / ax lands within rounding of 0.5.
+  //
+  double MinImageSigned(const double raw, const double ax) const {
+    return raw - ax * std::rint(raw * (1.0 / ax));
   }
 
   double WrapPBC(double &v, const double ax) const;
@@ -231,7 +307,7 @@ inline void BoxDimensions::UnwrapPBC(XYZArray &arr, const uint start,
 inline bool BoxDimensions::InRcut(double &distSq, XYZ &dist,
                                   XYZArray const &arr, const uint i,
                                   const uint j, const uint b) const {
-  dist = MinImage(arr.Difference(i, j), b);
+  dist = BoxDimensions::MinImage(arr.Difference(i, j), b);
   distSq = dist.x * dist.x + dist.y * dist.y + dist.z * dist.z;
   return (rCutSq[b] > distSq);
 }
@@ -240,7 +316,7 @@ inline bool BoxDimensions::InRcut(double &distSq, XYZ &dist,
                                   XYZArray const &arr1, const uint i,
                                   XYZArray const &arr2, const uint j,
                                   const uint b) const {
-  dist = MinImage(arr1.Difference(i, arr2, j), b);
+  dist = BoxDimensions::MinImage(arr1.Difference(i, arr2, j), b);
   distSq = dist.x * dist.x + dist.y * dist.y + dist.z * dist.z;
   return (rCutSq[b] > distSq);
 }
@@ -248,7 +324,7 @@ inline bool BoxDimensions::InRcut(double &distSq, XYZ &dist,
 inline bool BoxDimensions::InRcut(double &distSq, XYZArray const &arr,
                                   const uint i, const uint j,
                                   const uint b) const {
-  XYZ dist = MinImage(arr.Difference(i, j), b);
+  XYZ dist = BoxDimensions::MinImage(arr.Difference(i, j), b);
   distSq = dist.x * dist.x + dist.y * dist.y + dist.z * dist.z;
   return (rCutSq[b] > distSq);
 }
@@ -256,7 +332,7 @@ inline bool BoxDimensions::InRcut(double &distSq, XYZArray const &arr,
 inline bool BoxDimensions::InRcut(double &distSq, XYZArray const &arr1,
                                   const uint i, XYZArray const &arr2,
                                   const uint j, const uint b) const {
-  XYZ dist = MinImage(arr1.Difference(i, arr2, j), b);
+  XYZ dist = BoxDimensions::MinImage(arr1.Difference(i, arr2, j), b);
   distSq = dist.x * dist.x + dist.y * dist.y + dist.z * dist.z;
   return (rCutSq[b] > distSq);
 }
@@ -264,14 +340,14 @@ inline bool BoxDimensions::InRcut(double &distSq, XYZArray const &arr1,
 inline void BoxDimensions::GetDistSq(double &distSq, XYZArray const &arr1,
                                      const uint i, XYZArray const &arr2,
                                      const uint j, const uint b) const {
-  XYZ dist = MinImage(arr1.Difference(i, arr2, j), b);
+  XYZ dist = BoxDimensions::MinImage(arr1.Difference(i, arr2, j), b);
   distSq = dist.x * dist.x + dist.y * dist.y + dist.z * dist.z;
 }
 
 inline void BoxDimensions::GetDistSq(double &distSq, XYZArray const &arr,
                                      const uint i, const uint j,
                                      const uint b) const {
-  XYZ dist = MinImage(arr.Difference(i, j), b);
+  XYZ dist = BoxDimensions::MinImage(arr.Difference(i, j), b);
   distSq = dist.x * dist.x + dist.y * dist.y + dist.z * dist.z;
 }
 
@@ -280,7 +356,7 @@ inline bool BoxDimensions::InCavity(XYZ const &arr, XYZ const &center,
                                     const uint b) const {
   XYZ halfDim = cavDim * 0.5;
   halfDim *= halfDim;
-  XYZ diff = MinImage(arr - center, b);
+  XYZ diff = BoxDimensions::MinImage(arr - center, b);
   diff = geom::Transform(invCav, diff);
   diff *= diff;
   if (diff.x > halfDim.x || diff.y > halfDim.y || diff.z > halfDim.z)
@@ -297,6 +373,34 @@ inline XYZ BoxDimensions::TransformSlant(const XYZ &A, const uint b) const {
 // Calculate inverse transform
 inline XYZ BoxDimensions::TransformUnSlant(const XYZ &A, const uint b) const {
   return A;
+}
+
+inline XYZ BoxDimensions::MinImage_X(XYZ rawVec, const uint b) const {
+  rawVec.x = MinImageSigned(rawVec.x, axis.x[b]);
+  return rawVec;
+}
+
+inline XYZ BoxDimensions::MinImage_Y(XYZ rawVec, const uint b) const {
+  rawVec.y = MinImageSigned(rawVec.y, axis.y[b]);
+  return rawVec;
+}
+
+inline XYZ BoxDimensions::MinImage_Z(XYZ rawVec, const uint b) const {
+  rawVec.z = MinImageSigned(rawVec.z, axis.z[b]);
+  return rawVec;
+}
+
+// Dist. btwn two points, accounting for PBC, on an individual axis
+//
+// Throws out sign (as per Brock's suggestion) as we don't care about it
+// and thus can eliminate a branch and (potentially) one compare.
+//
+inline double BoxDimensions::MinImage(double &raw, const double ax,
+                                      const double halfAx) const {
+  raw = std::fabs(raw);
+  double rawDiff = ax - raw;
+  raw = (raw > halfAx) ? rawDiff : raw;
+  return raw;
 }
 
 #endif /*BOX_DIMENSIONS_H*/

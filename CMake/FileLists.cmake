@@ -100,8 +100,13 @@ set(headers
    src/FFDihedrals.h
    src/FFExp6.h
    src/FFParticle.h
+   src/MiePotential.h
+   src/CoulEvaluators.h
+   src/VdwEvaluators.h
    src/FFSetup.h
+   src/FFAdapter.h
    src/FFShift.h
+   src/FFVdwStd.h
    src/FFSwitch.h
    src/FFSwitchMartini.h
    src/FFTabulated.h

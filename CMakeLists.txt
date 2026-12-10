@@ -39,17 +39,94 @@ set(CMAKE_CLANG_COMP_FLAGS -O3)
 set(CMAKE_CLANG_CUDA_COMP_FLAGS "SHELL:-Xcompiler -O3")
 set(CMAKE_CLANG_LINK_FLAGS -O3)
 
-# The GOMC_OPT setting enables processor-specific optimizations
+# GOMC_OPT enables processor-specific optimizations. It defaults to ON: with it
+# off the compiler targets baseline x86-64, which is SSE2 -- two doubles wide --
+# and every vectorized loop in the energy kernels runs at a quarter of the
+# width it was written for. There is no reason to want that, and the only thing
+# the setting controls is the -march= flag below, which is checked for compiler
+# support before being used.
+#
+# GOMC_ARCH picks the target. The default, x86-64-v3, is AVX2 + FMA: it runs on
+# anything Haswell or Zen 1 and newer, and gives the vector units 4 doubles at a
+# time instead of the 2 the baseline x86-64 target allows. It stays the default
+# because GOMC is run on a variety of machines and a v3 binary runs on all of
+# them.
+#
+# For benchmarking, prefer a target that enables AVX-512:
+#
+#   cmake .. -DGOMC_ARCH=znver5      # Zen 4/5, Ryzen 9000
+#   cmake .. -DGOMC_ARCH=x86-64-v4   # any AVX-512 part
+#   ./metamake.sh -A znver5          # the same, via the build script
+#
+# This matters more than it used to: the survivor-compaction kernels in
+# CalculateEnergy.cpp are guarded by __AVX512F__ and fall back to scalar
+# without it, silently. Check with:
+#   objdump -d bin/GOMC_CPU_GEMC | grep -c vcompress
+#
+# This matters more than it used to. The minimum-image/distance pass of
+# CalculateEnergy::BoxInterTemplate now vectorises (see DistSqRange in
+# BoxDimensions.h), and it is 80-92% of the pair work, so the width of the
+# vector unit is on the critical path: v3 gives it 4 doubles per iteration and
+# AVX-512 gives it 8, with mask registers for the minimum-image selects.
+# Before that loop vectorised, x86-64-v3 was worth roughly 6% on the OPC GEMC
+# benchmark and AVX-512 added nothing beyond it, because the only vectorised
+# code was in reciprocal space.
+#
+# Set -DGOMC_ARCH=native to tune for the build machine (faster to type, but the
+# binary then only runs on that microarchitecture), or to any other -march=
+# value such as znver4.
+#
+# NOTE: do not use Intel's -xHost here. It makes icc/icpx emit a GenuineIntel
+# dispatch check, and the binary refuses to start on AMD with "This executable
+# is built with target processor feature specified, it can only be run on
+# Intel(R) processors". -march= carries no such check. Classic icc predates
+# -march= and has no alternative, so it keeps -xHost and stays Intel-only.
+option(GOMC_OPT "Enable processor-specific optimization flags (-march=)" ON)
+
 if(GOMC_OPT)
-   set(CMAKE_INTEL_COMP_FLAGS ${CMAKE_INTEL_COMP_FLAGS} -xHost)
-   set(CMAKE_INTEL_CUDA_COMP_FLAGS ${CMAKE_INTEL_CUDA_COMP_FLAGS} "SHELL:-Xcompiler -xHost")
-   set(CMAKE_INTEL_LINK_FLAGS ${CMAKE_INTEL_LINK_FLAGS} -xHost)
-   set(CMAKE_GNU_COMP_FLAGS ${CMAKE_GNU_COMP_FLAGS} -march=native)
-   set(CMAKE_GNU_CUDA_COMP_FLAGS ${CMAKE_GNU_CUDA_COMP_FLAGS} "SHELL:-Xcompiler -march=native")
-   set(CMAKE_GNU_LINK_FLAGS ${CMAKE_GNU_LINK_FLAGS} -march=native)
-   set(CMAKE_CLANG_COMP_FLAGS ${CMAKE_CLANG_COMP_FLAGS} -march=native)
-   set(CMAKE_CLANG_CUDA_COMP_FLAGS ${CMAKE_CLANG_CUDA_COMP_FLAGS} "SHELL:-Xcompiler -march=native")
-   set(CMAKE_CLANG_LINK_FLAGS ${CMAKE_CLANG_LINK_FLAGS} -march=native)
+   set(GOMC_ARCH "x86-64-v3" CACHE STRING
+       "Target architecture for GOMC_OPT (-march=); e.g. x86-64-v3, x86-64-v4, znver5, native")
+
+   if("${CMAKE_CXX_COMPILER_ID}" MATCHES "^Intel$")
+      # Classic icc: no -march=, fall back to -xHost (Intel CPUs only).
+      set(GOMC_ARCH_FLAG -xHost)
+   else()
+      set(GOMC_ARCH_FLAG -march=${GOMC_ARCH})
+   endif()
+
+   # Older compilers may not know the chosen target; find out before we commit
+   # to it rather than failing the whole build over an optional optimisation.
+   #
+   # The result variable has the target in its name on purpose.
+   # check_cxx_compiler_flag caches under whatever name it is given, and a
+   # cached answer is never re-tested. With a fixed name, probing a target the
+   # compiler rejects (say znver5 on GCC 11) caches a failure that then
+   # suppresses -march= for every later -DGOMC_ARCH= in the same build
+   # directory -- silently, since the warning only prints on the run that
+   # actually probed. The binary is then built for baseline x86-64 while the
+   # cache still says otherwise.
+   include(CheckCXXCompilerFlag)
+   string(MAKE_C_IDENTIFIER "GOMC_ARCH_FLAG_OK_${GOMC_ARCH_FLAG}" GOMC_ARCH_FLAG_VAR)
+   check_cxx_compiler_flag("${GOMC_ARCH_FLAG}" ${GOMC_ARCH_FLAG_VAR})
+   if(NOT ${GOMC_ARCH_FLAG_VAR})
+      message(WARNING "Compiler does not accept ${GOMC_ARCH_FLAG}; "
+                      "building without processor-specific optimizations. "
+                      "Try -DGOMC_ARCH=native.")
+      set(GOMC_ARCH_FLAG "")
+   endif()
+
+   if(GOMC_ARCH_FLAG)
+      message(STATUS "GOMC_OPT: using ${GOMC_ARCH_FLAG}")
+      set(CMAKE_INTEL_COMP_FLAGS ${CMAKE_INTEL_COMP_FLAGS} ${GOMC_ARCH_FLAG})
+      set(CMAKE_INTEL_CUDA_COMP_FLAGS ${CMAKE_INTEL_CUDA_COMP_FLAGS} "SHELL:-Xcompiler ${GOMC_ARCH_FLAG}")
+      set(CMAKE_INTEL_LINK_FLAGS ${CMAKE_INTEL_LINK_FLAGS} ${GOMC_ARCH_FLAG})
+      set(CMAKE_GNU_COMP_FLAGS ${CMAKE_GNU_COMP_FLAGS} ${GOMC_ARCH_FLAG})
+      set(CMAKE_GNU_CUDA_COMP_FLAGS ${CMAKE_GNU_CUDA_COMP_FLAGS} "SHELL:-Xcompiler ${GOMC_ARCH_FLAG}")
+      set(CMAKE_GNU_LINK_FLAGS ${CMAKE_GNU_LINK_FLAGS} ${GOMC_ARCH_FLAG})
+      set(CMAKE_CLANG_COMP_FLAGS ${CMAKE_CLANG_COMP_FLAGS} ${GOMC_ARCH_FLAG})
+      set(CMAKE_CLANG_CUDA_COMP_FLAGS ${CMAKE_CLANG_CUDA_COMP_FLAGS} "SHELL:-Xcompiler ${GOMC_ARCH_FLAG}")
+      set(CMAKE_CLANG_LINK_FLAGS ${CMAKE_CLANG_LINK_FLAGS} ${GOMC_ARCH_FLAG})
+   endif()
 endif()
 
 
@@ -125,6 +202,31 @@ include(${PROJECT_SOURCE_DIR}/CMake/FileLists.cmake)
 # Optional CMake Arguments
 option(GOMC_GTEST    "Build unit tests for GOMC" OFF)
 option(GOMC_GTEST_MPI    "Build unit tests for GOMC - MPI Enabled" OFF)
+
+# GOMC_RECIP_BLOCKING tiles the atom loop of the Ewald reciprocal sum so that
+# one block of the trig cache stays resident in L2 while every k-vector sweeps
+# it. Without it the sum re-reads six rows of numFlatAtoms doubles for each of
+# the ~36,000 k-vectors -- 51 GB of traffic per call on a 10,000 molecule box,
+# at 0.33 flop/byte -- and the loop stalls on memory. Measured 1.24x on the
+# whole GEMC run at that size.
+#
+# It changes the ORDER in which the reciprocal sum is accumulated. Energies
+# therefore differ in the last few digits, and a long Monte Carlo run will
+# eventually diverge from a trajectory produced without it. The physics is
+# unaffected; what you lose is bitwise reproducibility against older runs.
+#
+# Turn it off to reproduce pre-blocking trajectories exactly:
+#
+#   cmake .. -DGOMC_RECIP_BLOCKING=off
+#
+option(GOMC_RECIP_BLOCKING
+       "Cache-block the Ewald reciprocal sum (faster; changes summation order)"
+       ON)
+if(NOT GOMC_RECIP_BLOCKING)
+   message(STATUS "GOMC_RECIP_BLOCKING=off: Ewald reciprocal sum will not be "
+                  "cache-blocked, reproducing pre-blocking summation order")
+   add_definitions(-DGOMC_RECIP_BLOCK_BYTES=0)
+endif()
 
 # Enable config header
 configure_file(

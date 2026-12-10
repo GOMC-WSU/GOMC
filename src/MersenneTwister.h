@@ -69,7 +69,7 @@
 #include <stdlib.h>
 
 #include <climits>
-#include <cmath>
+#include "BasicTypes.h"
 #include <cstdio>
 #include <ctime>
 #include <iostream>

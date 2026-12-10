@@ -1000,7 +1000,8 @@ inline double FF_TABULATED::CalcCoulombVir(const double distSq,
 inline void FF_TABULATED::CalcCoulombAdd_1_4(double &en, const double distSq,
                                              const double qi_qj_Fact,
                                              const bool NB) const {
-  if (forcefield.rCutSq < distSq)
+  // No cutoff under Ewald; see FFAdapter::CalcCoulombAdd_1_4.
+  if (!forcefield.ewald && forcefield.rCutSq < distSq)
     return;
 
   double dist = sqrt(distSq);

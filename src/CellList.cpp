@@ -26,6 +26,7 @@ CellList::CellList(const Molecules &mols, BoxDimensions &dims)
 
 CellList::CellList(const CellList &other)
     : list{other.list}, mols(other.mols), dimensions(other.dimensions) {
+  version = other.version;
   isBuilt = true;
   for (uint b = 0; b < BOX_TOTAL; b++) {
     neighbors[b] = other.neighbors[b];
@@ -60,6 +61,7 @@ bool CellList::IsExhaustive() const {
 
 void CellList::RemoveMol(const int molIndex, const int box,
                          const XYZArray &pos) {
+  ++version;
   // For each atom in molecule
   int p = mols.MolStart(molIndex);
   int end = mols.MolEnd(molIndex);
@@ -90,6 +92,7 @@ void CellList::RemoveMol(const int molIndex, const int box,
 }
 
 void CellList::AddMol(const int molIndex, const int box, const XYZArray &pos) {
+  ++version;
   // For each atom in molecule
   int p = mols.MolStart(molIndex);
   int end = mols.MolEnd(molIndex);
@@ -121,17 +124,17 @@ void CellList::ResizeGrid(const BoxDimensions &dims) {
     bool rebuild = false;
     int *eCells = edgeCells[b];
     int oldCells = eCells[0];
-    eCells[0] = std::max((int)floor(sides.x / cutoff[b]), 3);
+    eCells[0] = EdgeCellsFor(sides.x, cutoff[b]);
     cellSize[b].x = sides.x / eCells[0];
     rebuild |= (!isBuilt || (oldCells != eCells[0]));
 
     oldCells = eCells[1];
-    eCells[1] = std::max((int)floor(sides.y / cutoff[b]), 3);
+    eCells[1] = EdgeCellsFor(sides.y, cutoff[b]);
     cellSize[b].y = sides.y / eCells[1];
     rebuild |= (!isBuilt || (oldCells != eCells[1]));
 
     oldCells = eCells[2];
-    eCells[2] = std::max((int)floor(sides.z / cutoff[b]), 3);
+    eCells[2] = EdgeCellsFor(sides.z, cutoff[b]);
     cellSize[b].z = sides.z / eCells[2];
     rebuild |= (!isBuilt || (oldCells != eCells[2]));
 
@@ -148,17 +151,17 @@ void CellList::ResizeGridBox(const BoxDimensions &dims, const uint b) {
   bool rebuild = false;
   int *eCells = edgeCells[b];
   int oldCells = eCells[0];
-  eCells[0] = std::max((int)floor(sides.x / cutoff[b]), 3);
+  eCells[0] = EdgeCellsFor(sides.x, cutoff[b]);
   cellSize[b].x = sides.x / eCells[0];
   rebuild |= (!isBuilt || (oldCells != eCells[0]));
 
   oldCells = eCells[1];
-  eCells[1] = std::max((int)floor(sides.y / cutoff[b]), 3);
+  eCells[1] = EdgeCellsFor(sides.y, cutoff[b]);
   cellSize[b].y = sides.y / eCells[1];
   rebuild |= (!isBuilt || (oldCells != eCells[1]));
 
   oldCells = eCells[2];
-  eCells[2] = std::max((int)floor(sides.z / cutoff[b]), 3);
+  eCells[2] = EdgeCellsFor(sides.z, cutoff[b]);
   cellSize[b].z = sides.z / eCells[2];
   rebuild |= (!isBuilt || (oldCells != eCells[2]));
 
@@ -200,6 +203,7 @@ void CellList::RebuildNeighbors(int b) {
 void CellList::GridAll(BoxDimensions &dims, const XYZArray &pos,
                        const MoleculeLookup &lookup) {
   dimensions = &dims;
+  ++version;
   list.resize(pos.Count());
   ResizeGrid(dims);
   for (int b = 0; b < BOX_TOTAL; ++b) {
@@ -219,6 +223,7 @@ void CellList::GridAll(BoxDimensions &dims, const XYZArray &pos,
 void CellList::GridBox(BoxDimensions &dims, const XYZArray &pos,
                        const MoleculeLookup &lookup, const uint b) {
   dimensions = &dims;
+  ++version;
   list.resize(pos.Count());
   ResizeGridBox(dims, b);
   head[b].assign(edgeCells[b][0] * edgeCells[b][1] * edgeCells[b][2], END_CELL);

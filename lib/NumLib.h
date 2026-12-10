@@ -18,15 +18,29 @@ A copy of the MIT License can be found in License.txt with this program or at
 #ifndef SMALL_WEIGHT
 #define SMALL_WEIGHT 1.0e-38
 #endif
+
+
 namespace num {
+
+#if defined(__linux__) || defined(__GNU__) || defined(_GNU_SOURCE)
+inline void sincos(double x, double *s, double *c) {
+  ::sincos(x, s, c);
+}
+#else
+inline void sincos(double x, double *s, double *c) {
+  *s = std::sin(x);
+  *c = std::cos(x);
+}
+#endif
+
 static const double qqFact = 167103.208067979;
 static const double MIN_EXP_NONZERO_VAL = -708.4;
 static const double BIGNUM = DBL_MAX;
 static const uint VDW_STD_KIND = 0, VDW_SHIFT_KIND = 1, VDW_SWITCH_KIND = 2;
 
 inline bool approximatelyEqual(double a, double b, double epsilon) {
-  if (abs(a) < 1.0 || abs(b) < 1.0) {
-    return abs(a - b) <= epsilon;
+  if (std::abs(a) < 1.0 || std::abs(b) < 1.0) {
+    return std::abs(a - b) <= epsilon;
   } else {
     return std::abs(a - b) <=
            ((std::abs(a) < std::abs(b) ? std::abs(b) : std::abs(a)) * epsilon);

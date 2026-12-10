@@ -34,6 +34,7 @@
 
 bin
 bin_MPI
+bin_test
 lib/cub
 .vscode
 .idea
@@ -41,3 +42,15 @@ cmake-build-debug
 .vscode
 output.txt
 *.orig
+
+##test output
+test/input/Systems/**/out_*.dat
+test/input/Systems/**/Blk_*.dat
+test/input/Systems/**/*.chk
+test/input/Systems/**/*.dcd
+test/input/Systems/**/*.BAK
+test/input/Systems/**/*_merged.psf
+test/input/Systems/**/*.xst
+test/input/Systems/BPTI_TIP3/Continued/Continued_*
+test/input/Systems/BPTI_TIP3/SingleRun/SingleRun_*
+test/input/Systems/BPTI_TIP3/Base/Base_*
