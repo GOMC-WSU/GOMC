@@ -188,6 +188,11 @@ namespace {
 
 enum class SurvivorForm { Values, Indices };
 
+// Spelled as a specialization rather than `Form == SurvivorForm::Values` so
+// static analysis does not flag the per-instantiation comparison as constant.
+template <SurvivorForm Form> constexpr bool kValuesForm = false;
+template <> constexpr bool kValuesForm<SurvivorForm::Values> = true;
+
 struct SurvivorCuts {
   double box;          // survive if distSq <  box (the cell-list cutoff)
   double vdw;          // vdW list if distSq <= vdw
@@ -227,7 +232,7 @@ inline SurvivorCounts CompactSurvivors(const SurvivorInput &in, const int m,
                                        const int currMol, const bool storeMol,
                                        const SurvivorCuts &cut,
                                        const SurvivorLists &out) {
-  constexpr bool Values = (Form == SurvivorForm::Values);
+  constexpr bool Values = kValuesForm<Form>;
   int nv = 0, nc = 0;
   bool tabBad = false, over = false;
   int k = 0;
