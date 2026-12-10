@@ -386,8 +386,11 @@ void DCCrankShaftDih::ParticleNonbonded1_N(cbmc::TrialMol const &mol,
         (std::find(atoms.begin(), atoms.end(), *partner) == atoms.end())) {
       for (uint t = 0; t < trials; ++t) {
         double distSq;
+        // InRcut always sets distSq; under Ewald keep every pair (see
+        // FFAdapter::CalcCoulombAdd_1_4). CalcEn applies its own rCut.
         if (data->axes.InRcut(distSq, trialPos, t, mol.GetCoords(), *partner,
-                              box)) {
+                              box) ||
+            data->ff.ewald) {
           nonbonded[t] += data->ff.particles->CalcEn(
               distSq, kind.AtomKind(partIndex), kind.AtomKind(*partner), 1.0);
           if (data->ff.electrostatic) {

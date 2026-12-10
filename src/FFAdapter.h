@@ -260,10 +260,23 @@ struct FFAdapter : public FFParticle {
     return lambda * CoulVirKernel(distSq, qi_qj, b);
   }
 
+  //
+  // Bare intramolecular Coulomb (1-4 scaled when !NB, 1-5 and beyond when NB).
+  //
+  // With Ewald there is no cutoff. Ewald::MolCorrection (CORR) removes the
+  // reciprocal-space erf(alpha r)/r of every intramolecular pair whatever its
+  // separation, and the real-space sum skips intramolecular pairs, so this
+  // term is the only place those pairs get their Coulomb energy back. Cutting
+  // it at rCut dropped 1-5+ pairs beyond rCut, unlike OpenMM, GROMACS and
+  // NAMD, where such pairs keep the full 1/r through the Ewald sum. Callers
+  // therefore pass every intramolecular pair under Ewald, not only those
+  // inside the box cutoff (LJ keeps its own rCut test). Without Ewald the
+  // plain cutoff stays.
+  //
   void CalcCoulombAdd_1_4(double &en, const double distSq,
                           const double qi_qj_Fact,
                           const bool NB) const override {
-    if (forcefield.rCutSq < distSq)
+    if (!forcefield.ewald && forcefield.rCutSq < distSq)
       return;
     const double dist = sqrt(distSq);
     en += NB ? qi_qj_Fact / dist : qi_qj_Fact * forcefield.scaling_14 / dist;

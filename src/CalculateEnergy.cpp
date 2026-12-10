@@ -1755,8 +1755,11 @@ void CalculateEnergy::ParticleNonbondedTemplate(
     if (trialMol.AtomExists(*partner)) {
       for (uint t = 0; t < trials; ++t) {
         double distSq;
+        // InRcut always sets distSq; under Ewald keep every pair (see
+        // FFAdapter::CalcCoulombAdd_1_4). CalcEn applies its own rCut.
         if (boxAxes.InRcut(distSq, trialPos, t, trialMol.GetCoords(), *partner,
-                           box)) {
+                           box) ||
+            forcefield.ewald) {
           inter[t] += ff.FFType::CalcEn(
               distSq, kind.AtomKind(partIndex), kind.AtomKind(*partner), 1.0);
           if (electrostatic) {
@@ -2688,7 +2691,10 @@ void CalculateEnergy::MolNonbond(double &energy, MoleculeKind const &molKind,
   for (uint i = 0; i < molKind.nonBonded.count; ++i) {
     uint p1 = mols.start[molIndex] + molKind.nonBonded.part1[i];
     uint p2 = mols.start[molIndex] + molKind.nonBonded.part2[i];
-    if (currentAxes.InRcut(distSq, currentCoords, p1, p2, box)) {
+    // InRcut always sets distSq; under Ewald keep every pair (see
+    // FFAdapter::CalcCoulombAdd_1_4). CalcEn applies its own rCut.
+    if (currentAxes.InRcut(distSq, currentCoords, p1, p2, box) ||
+        forcefield.ewald) {
       energy += forcefield.particles->CalcEn(
           distSq, molKind.AtomKind(molKind.nonBonded.part1[i]),
           molKind.AtomKind(molKind.nonBonded.part2[i]), 1.0);
@@ -2719,7 +2725,9 @@ void CalculateEnergy::MolNonbond(double &energy, cbmc::TrialMol const &mol,
     uint p1 = molKind.nonBonded.part1[i];
     uint p2 = molKind.nonBonded.part2[i];
     if (mol.AtomExists(p1) && mol.AtomExists(p2)) {
-      if (currentAxes.InRcut(distSq, mol.GetCoords(), p1, p2, mol.GetBox())) {
+      // See MolNonbond above: all pairs under Ewald.
+      if (currentAxes.InRcut(distSq, mol.GetCoords(), p1, p2, mol.GetBox()) ||
+          forcefield.ewald) {
         energy += forcefield.particles->CalcEn(distSq, molKind.AtomKind(p1),
                                                molKind.AtomKind(p2), 1.0);
         if (electrostatic) {

@@ -42,6 +42,7 @@ public:
   Molecules &GetMolecules();
   Ewald *GetEwald();
   CalculateEnergy &GetCalcEnergy();
+  Forcefield &GetForcefield();
 #endif
 private:
   StaticVals *staticValues;

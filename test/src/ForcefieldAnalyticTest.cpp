@@ -502,6 +502,43 @@ TEST(ForcefieldAnalyticTest, CoulombOneFourAppliesScaling) {
   EXPECT_EQ(en, 9.0);
 }
 
+//
+// With Ewald the bare intramolecular Coulomb has NO cutoff. Ewald::MolCorrection
+// removes erf(alpha r)/r for every intramolecular pair at any separation and the
+// real-space sum skips intramolecular pairs, so CalcCoulombAdd_1_4 is the only
+// place a 1-5+ pair beyond rCut gets its energy back. Cutting it dropped those
+// pairs, unlike OpenMM/GROMACS/NAMD.
+//
+TEST(ForcefieldAnalyticTest, CoulombOneFourNoCutoffWithEwald) {
+  Forcefield ff;
+  InitForcefield(ff);
+  ff.electrostatic = true;
+  ff.ewald = true;
+  ff.scaling_14 = 0.5;
+  FF_VDW_STD p(ff);
+  InitOneKind(p, 12.0);
+
+  const double qq = 332.0;
+  for (const double r : {kRCut - 0.5, kRCut + 1.0, 2.0 * kRCut, 5.0 * kRCut}) {
+    double nb = 9.0;
+    p.CalcCoulombAdd_1_4(nb, r * r, qq, true);
+    EXPECT_NEAR(nb, 9.0 + qq / r, kTol * std::fabs(qq / r)) << "NB, r=" << r;
+
+    double scaled = 9.0;
+    p.CalcCoulombAdd_1_4(scaled, r * r, qq, false);
+    EXPECT_NEAR(scaled, 9.0 + qq * ff.scaling_14 / r,
+                kTol * std::fabs(qq * ff.scaling_14 / r))
+        << "1-4 scaled, r=" << r;
+  }
+
+  // LJ keeps its cutoff: the same pair beyond rCut adds nothing.
+  const double beyond = (kRCut + 1.0) * (kRCut + 1.0);
+  EXPECT_EQ(p.CalcEn(beyond, 0, 0, 1.0), 0.0);
+  double lj14 = 7.0;
+  p.CalcAdd_1_4(lj14, beyond, 0, 0);
+  EXPECT_EQ(lj14, 7.0);
+}
+
 // ===========================================================================
 // Soft core at lambda < 1 -- the branch a normal simulation never takes, and
 // therefore the one a bit-for-bit comparison of ordinary output cannot check.

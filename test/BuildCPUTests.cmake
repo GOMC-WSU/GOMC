@@ -62,6 +62,8 @@ function(add_ensemble_test name ENSEMBLE_ID ENSEMBLE_LABEL)
      if(${ENSEMBLE_ID} EQUAL 2)
         add_test(NAME EwaldMEMCTest_${ENSEMBLE_LABEL}
                  COMMAND ${name} --gtest_filter=EwaldMEMCTest.*)
+        add_test(NAME EwaldLongMoleculeTest_${ENSEMBLE_LABEL}
+                 COMMAND ${name} --gtest_filter=EwaldLongMoleculeTest.*)
     endif()
 
     if(${ENSEMBLE_ID} EQUAL 2 OR ${ENSEMBLE_ID} EQUAL 3)

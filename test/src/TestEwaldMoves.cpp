@@ -1,6 +1,7 @@
 #include "CalculateEnergy.h"
 #include "Coordinates.h"
 #include "Ewald.h"
+#include "FFParticle.h"
 #include "Molecules.h"
 #include "MoveConst.h"
 #include "MoveSettings.h"
@@ -1506,4 +1507,268 @@ protected:
 TEST_F(EwaldMEMCTest, MEMC2MoveConsistency) { RunAndCheck(2, 1000); }
 
 TEST_F(EwaldMEMCTest, MEMC3MoveConsistency) { RunAndCheck(3, 1000); }
+#endif
+
+#if ENSEMBLE == GEMC
+//
+// Intramolecular Coulomb of a long molecule under Ewald.
+//
+// Ewald::MolCorrection (CORR) removes erf(alpha r)/r for EVERY intramolecular
+// pair, whatever its separation, and the real-space sum skips intramolecular
+// pairs, so the bare 1/r added back in INTRA(NB) must cover every pair that is
+// not excluded -- with no cutoff, as in OpenMM, GROMACS and NAMD. GOMC used to
+// add it back only inside Rcut, silently dropping the Coulomb energy of 1-5+
+// pairs further apart. The OPC water and united-atom ethanol systems above
+// have no pair beyond Rcut, so they cannot see this.
+//
+// System: all-atom OpenFF (2.2.0) n-hexadecane, 50 atoms, ~20 A extended, GEMC
+// at 675 K (246 liquid + 54 vapour molecules), from
+// test/input/Systems/OpenFF/C16A_AA. RcutCoulomb differs between the boxes
+// (12 vs 25 A), so a fix that only lifted the cutoff to the box cutoff
+// max(Rcut, RcutCoulomb[b]) fails the static test in box 0.
+//
+class EwaldLongMoleculeTest : public ::testing::Test {
+protected:
+  static constexpr double kRcut = 9.0;
+  static constexpr double kRcutCoul[2] = {12.0, 25.0};
+
+  void SetUp() override {
+    origDir = getcwd(NULL, 0);
+    if (system("mkdir -p /tmp/gomc_ewald_c16a")) {
+    }
+    if (system("cp ../test/input/Systems/OpenFF/C16A_AA/* /tmp/gomc_ewald_c16a/")) {
+    }
+    if (chdir("/tmp/gomc_ewald_c16a")) {
+    }
+  }
+
+  void TearDown() override {
+    if (origDir) {
+      if (chdir(origDir)) {
+      }
+      free(origDir);
+    }
+  }
+
+  // moves = false: displacement (plus the volume and swap moves GEMC insists
+  // on), for a Simulation that is built but not run. moves = true: every move
+  // that changes a molecule's internal energy (CBMC swap, regrowth, crankshaft,
+  // intra-swap) plus displacement, rotation and volume.
+  void WriteConfig(const bool moves, const ulong steps) {
+    FILE *f = fopen("in.conf", "w");
+    fprintf(f, "Restart False\n");
+    fprintf(f, "Checkpoint False\n");
+    fprintf(f, "ExpertMode False\n");
+    fprintf(f, "PRNG INTSEED\n");
+    fprintf(f, "Random_Seed 12345\n");
+    fprintf(f, "ParaTypeMie True\n");
+    fprintf(f, "Parameters ./C16A_FF.inp\n");
+    fprintf(f, "Coordinates 0 ./C16A_BOX_0.pdb\n");
+    fprintf(f, "Structure 0 ./C16A_BOX_0.psf\n");
+    fprintf(f, "Coordinates 1 ./C16A_BOX_1.pdb\n");
+    fprintf(f, "Structure 1 ./C16A_BOX_1.psf\n");
+    fprintf(f, "GEMC NVT\n");
+    fprintf(f, "Temperature 675.0\n");
+    fprintf(f, "Potential VDW\n");
+    fprintf(f, "LRC True\n");
+    fprintf(f, "IPC False\n");
+    fprintf(f, "Rcut %.1f\n", kRcut);
+    fprintf(f, "RcutLow 1.0\n");
+    fprintf(f, "Exclude 1-3\n");
+    fprintf(f, "VDWGeometricSigma False\n");
+    fprintf(f, "Ewald True\n");
+    fprintf(f, "ElectroStatic True\n");
+    fprintf(f, "CachedFourier False\n");
+    fprintf(f, "Tolerance 1e-05\n");
+    fprintf(f, "1-4scaling 0.833333\n");
+    fprintf(f, "RcutCoulomb 0 %.1f\n", kRcutCoul[0]);
+    fprintf(f, "RcutCoulomb 1 %.1f\n", kRcutCoul[1]);
+    fprintf(f, "PressureCalc False 1000\n");
+    fprintf(f, "RunSteps %lu\n", steps);
+    const ulong eq = steps > 1 ? steps / 2 : 1;
+    fprintf(f, "EqSteps %lu\n", eq);
+    fprintf(f, "AdjSteps %lu\n", std::min<ulong>(50, eq));
+    if (moves) {
+      fprintf(f, "DisFreq 0.20\n");
+      fprintf(f, "RotFreq 0.15\n");
+      fprintf(f, "SwapFreq 0.30\n");
+      fprintf(f, "RegrowthFreq 0.10\n");
+      fprintf(f, "CrankShaftFreq 0.10\n");
+      fprintf(f, "IntraSwapFreq 0.14\n");
+      fprintf(f, "VolFreq 0.01\n");
+    } else {
+      fprintf(f, "DisFreq 0.98\n");
+      fprintf(f, "VolFreq 0.01\n"); // GEMC requires both
+      fprintf(f, "SwapFreq 0.01\n");
+    }
+    fprintf(f, "CellBasisVector1 0 60.9735829211 0.0 0.0\n");
+    fprintf(f, "CellBasisVector2 0 0.0 60.9735829211 0.0\n");
+    fprintf(f, "CellBasisVector3 0 0.0 0.0 60.9735829211\n");
+    fprintf(f, "CellBasisVector1 1 64.145726377 0.0 0.0\n");
+    fprintf(f, "CellBasisVector2 1 0.0 64.145726377 0.0\n");
+    fprintf(f, "CellBasisVector3 1 0.0 0.0 64.145726377\n");
+    // Enough trials that plain CBMC (no look-ahead on this branch) gets some
+    // regrowths of a 50-atom chain accepted in a short run.
+    fprintf(f, "CBMC_First 32\n");
+    fprintf(f, "CBMC_Nth 32\n");
+    fprintf(f, "CBMC_Ang 50\n");
+    fprintf(f, "CBMC_Dih 32\n");
+    fprintf(f, "OutputName c16a\n");
+    fprintf(f, "RestartFreq False 10000000\n");
+    fprintf(f, "CheckpointFreq False 10000000\n");
+    fprintf(f, "CoordinatesFreq False 10000000\n");
+    fprintf(f, "DCDFreq False 10000000\n");
+    fprintf(f, "ConsoleFreq True 10000000\n");
+    fprintf(f, "BlockAverageFreq False 10000000\n");
+    fprintf(f, "HistogramFreq False 10000000\n");
+    fprintf(f, "OutEnergy True True\n");
+    fprintf(f, "OutPressure True True\n");
+    fprintf(f, "OutMolNum True True\n");
+    fprintf(f, "OutDensity True True\n");
+    fprintf(f, "OutVolume True True\n");
+    fprintf(f, "OutSurfaceTension False False\n");
+    fclose(f);
+  }
+
+  char *origDir;
+};
+
+//
+// Static: INTRA(NB) equals an independent sum in which every 1-5+ pair carries
+// the bare qq/r with no cutoff. LJ is evaluated through the force field (it
+// keeps its rCut); 1-4 and 1-3 pairs are short and mirror GOMC's handling.
+//
+TEST_F(EwaldLongMoleculeTest, IntraCoulombNoCutoff) {
+  WriteConfig(false, 2); // the Simulation is built, never run
+  Simulation sim("in.conf");
+
+  const Molecules &mols = sim.GetMolecules();
+  const MoleculeLookup &lookup = sim.GetMolLookup();
+  const BoxDimensions &axes = sim.GetBoxDim();
+  const XYZArray &coords = sim.GetCoordinates();
+  const Forcefield &ff = sim.GetForcefield();
+  CalculateEnergy &calc = sim.GetCalcEnergy();
+  const SystemPotential pot = calc.SystemTotal();
+
+  for (uint b = 0; b < BOXES_WITH_U_NB; ++b) {
+    double ref = 0.0;
+    ulong beyondRcut = 0, beyondBoxCut = 0;
+    double enBeyondRcut = 0.0;
+    for (auto it = lookup.BoxBegin(b); it != lookup.BoxEnd(b); ++it) {
+      const uint m = *it;
+      const MoleculeKind &kind = mols.GetKind(m);
+      const uint start = mols.MolStart(m);
+      auto pairDistSq = [&](uint a1, uint a2) {
+        const XYZ d =
+            axes.MinImage(coords.Difference(start + a1, start + a2), b);
+        return d.LengthSq();
+      };
+      double molEn = 0.0;
+      // 1-5+: LJ with its cutoff, bare Coulomb with none.
+      for (uint i = 0; i < kind.nonBonded.count; ++i) {
+        const uint a1 = kind.nonBonded.part1[i], a2 = kind.nonBonded.part2[i];
+        const double r2 = pairDistSq(a1, a2);
+        molEn += ff.particles->CalcEn(r2, kind.AtomKind(a1), kind.AtomKind(a2),
+                                      1.0);
+        const double qq =
+            num::qqFact * kind.AtomCharge(a1) * kind.AtomCharge(a2);
+        if (qq == 0.0)
+          continue;
+        const double r = std::sqrt(r2);
+        molEn += qq / r;
+        if (r > kRcut) {
+          ++beyondRcut;
+          enBeyondRcut += qq / r;
+        }
+        if (r > std::max(kRcut, kRcutCoul[b]))
+          ++beyondBoxCut;
+      }
+      // 1-4 and 1-3: 1-4 scaled LJ and Coulomb, as GOMC applies them.
+      auto addScaled = [&](const auto &list) {
+        for (uint i = 0; i < list.count; ++i) {
+          const uint a1 = list.part1[i], a2 = list.part2[i];
+          const double r2 = pairDistSq(a1, a2);
+          EXPECT_LT(r2, axes.rCutSq[b]) << "1-3/1-4 pair beyond box cutoff";
+          ff.particles->CalcAdd_1_4(molEn, r2, kind.AtomKind(a1),
+                                    kind.AtomKind(a2));
+          const double qq =
+              num::qqFact * kind.AtomCharge(a1) * kind.AtomCharge(a2);
+          if (qq != 0.0)
+            molEn += qq * ff.scaling_14 / std::sqrt(r2);
+        }
+      };
+      addScaled(kind.nonBonded_1_4);
+      addScaled(kind.nonBonded_1_3);
+      ref += molEn;
+    }
+    std::cout << "box " << b << ": 1-5+ charged pairs beyond Rcut "
+              << beyondRcut << " (" << std::setprecision(8) << enBeyondRcut
+              << " K), beyond box cutoff " << beyondBoxCut
+              << "; intraNonbond GOMC " << std::setprecision(12)
+              << pot.boxEnergy[b].intraNonbond << " reference " << ref
+              << std::endl;
+
+    // The system must actually contain the pairs under test.
+    ASSERT_GT(beyondRcut, 0u) << "box " << b;
+    if (b == 0)
+      ASSERT_GT(beyondBoxCut, 0u) << "box 0 must have pairs beyond RcutCoulomb";
+
+    EXPECT_NEAR(pot.boxEnergy[b].intraNonbond, ref,
+                1e-9 * std::max(1.0, std::abs(ref)))
+        << "box " << b << ": intramolecular 1-5+ Coulomb is cut off";
+  }
+}
+
+//
+// Dynamic: every move that rebuilds a molecule's internal energy, then tracked
+// against recomputed energies. Any intramolecular path that still applied a
+// cutoff would disagree with MolNonbond and show up here as drift.
+//
+TEST_F(EwaldLongMoleculeTest, MoveConsistency) {
+  WriteConfig(true, 1500);
+  Simulation sim("in.conf");
+  sim.RunSimulation();
+
+  // Regrowth grows through DCLinkedHedron -> CalculateEnergy::ParticleNonbonded
+  // (the same growth code swap uses) and crankshaft through the
+  // DC*::ParticleNonbonded1_N loops, so between them every changed CBMC path
+  // has accepted moves. Whole-molecule swaps and intra-swaps of all-atom C16
+  // are essentially never accepted by plain CBMC in a run this short; they stay
+  // in the mix, and their rejections must leave the energies untouched.
+  const MoveSettings &ms = sim.GetMoveSettings();
+  const uint kinds[] = {mv::REGROWTH, mv::CRANKSHAFT, mv::MOL_TRANSFER,
+                        mv::INTRA_SWAP};
+  const char *names[] = {"regrowth", "crankshaft", "swap", "intra-swap"};
+  for (int k = 0; k < 4; ++k) {
+    uint acc = 0;
+    for (uint b = 0; b < BOX_TOTAL; ++b)
+      acc += ms.GetAcceptTot(b, kinds[k]);
+    std::cout << names[k] << " accepted " << acc << std::endl;
+    if (k < 2)
+      EXPECT_GT(acc, 0u) << "no " << names[k] << " move accepted";
+  }
+
+  const SystemPotential tracked = sim.GetSystemEnergy();
+  sim.GetEwald()->UpdateVectorsAndRecipTerms(false);
+  const SystemPotential fresh = sim.GetCalcEnergy().SystemTotal();
+  for (uint b = 0; b < BOXES_WITH_U_NB; ++b) {
+    const Energy &t = tracked.boxEnergy[b];
+    const Energy &r = fresh.boxEnergy[b];
+    std::cout << "box " << b << " intraNonbond tracked "
+              << std::setprecision(12) << t.intraNonbond << " recomputed "
+              << r.intraNonbond << std::endl;
+    auto tol = [](const double x) { return 1e-7 * std::max(1.0, std::abs(x)); };
+    EXPECT_NEAR(t.intraBond, r.intraBond, tol(r.intraBond)) << "box " << b;
+    EXPECT_NEAR(t.intraNonbond, r.intraNonbond, tol(r.intraNonbond))
+        << "box " << b;
+    EXPECT_NEAR(t.inter, r.inter, tol(r.inter)) << "box " << b;
+    EXPECT_NEAR(t.tailCorrection, r.tailCorrection, tol(r.tailCorrection))
+        << "box " << b;
+    EXPECT_NEAR(t.real, r.real, tol(r.real)) << "box " << b;
+    EXPECT_NEAR(t.recip, r.recip, tol(r.recip)) << "box " << b;
+    EXPECT_NEAR(t.self, r.self, tol(r.self)) << "box " << b;
+    EXPECT_NEAR(t.correction, r.correction, tol(r.correction)) << "box " << b;
+    EXPECT_NEAR(t.total, r.total, tol(r.total)) << "box " << b;
+  }
+}
 #endif
