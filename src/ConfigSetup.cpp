@@ -743,9 +743,9 @@ void ConfigSetup::Init(const char *fileName, MultiSim const *const &multisim) {
     } else if (CheckString(line[0], "EwaldTabulateRealSpace")) {
       sys.elect.tabulateRealSpace = checkBool(line[1]);
       if (sys.elect.tabulateRealSpace) {
-        printf("%-40s %-s \n", "Info: Tabulated Ewald real space", "Active");
+        printf("%-40s %-s\n", "Info: Tabulated Ewald real space", "Active");
       } else {
-        printf("%-40s %-s \n", "Info: Tabulated Ewald real space", "Inactive");
+        printf("%-40s %-s\n", "Info: Tabulated Ewald real space", "Inactive");
       }
     } else if (CheckString(line[0], "1-4scaling")) {
       sys.elect.oneFourScale = stringtod(line[1]);
