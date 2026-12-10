@@ -34,6 +34,7 @@
 
 bin
 bin_MPI
+bin_test
 lib/cub
 .vscode
 .idea
